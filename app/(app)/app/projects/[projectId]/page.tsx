@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { FrameworkPanel } from "@/components/omniroute/FrameworkPanel";
 import { AssessmentSourceForm } from "@/components/app/AssessmentSourceForm";
 import { GitHubImportForm } from "@/components/app/GitHubImportForm";
 import { UrlAssessmentForm } from "@/components/app/UrlAssessmentForm";
@@ -183,6 +184,8 @@ export default async function ProjectDetailPage({
               </div>
             </dl>
           </section>
+
+          <FrameworkPanel projectId={project.id} />
 
           <section className="panel p-5">
             <h2 className="mono mb-2 text-ash">What runs</h2>

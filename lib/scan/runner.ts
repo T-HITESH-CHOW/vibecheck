@@ -37,7 +37,52 @@ const SCANNER_DIR = (() => {
     ?? path.resolve(process.cwd(), SCANNER_DIR_NAME);
 })();
 
-const PYTHON = process.env.SCANNER_PYTHON ?? "python3";
+/**
+ * Interpreter candidates in preference order. `python3` is deliberately not
+ * first on Windows: it is often the Microsoft Store stub, which exits 9009
+ * with "Python was not found" even when Python is installed as `python`.
+ */
+const PYTHON_CANDIDATES = [
+  process.env.SCANNER_PYTHON,
+  process.platform === "win32" ? "python" : null,
+  process.platform === "win32" ? "py" : null,
+  "python3",
+  "python",
+].filter((candidate): candidate is string => Boolean(candidate));
+
+let cachedPython: string | null = null;
+
+/** A candidate is usable only if it starts and reports Python 3.10+. */
+function canRunPython(command: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn(
+      command,
+      ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"],
+      { stdio: "ignore" },
+    );
+    child.on("error", () => resolve(false));
+    child.on("close", (code) => resolve(code === 0));
+  });
+}
+
+async function resolvePython(): Promise<string> {
+  if (process.env.SCANNER_PYTHON) return process.env.SCANNER_PYTHON;
+  if (cachedPython) return cachedPython;
+
+  for (const candidate of PYTHON_CANDIDATES) {
+    if (await canRunPython(candidate)) {
+      cachedPython = candidate;
+      return candidate;
+    }
+  }
+
+  throw new ScanError(
+    503,
+    `URL scanning needs Python 3.10 or newer, and none of these worked: ${PYTHON_CANDIDATES.join(
+      ", ",
+    )}. Install Python or set SCANNER_PYTHON to the interpreter path.`,
+  );
+}
 /**
  * A deployed scan host has no Python process, so it points this at the scanner
  * service instead (see scanner-service/). Unset means scan locally.
@@ -207,9 +252,9 @@ export async function resolveTarget(raw: string): Promise<Target> {
   return { url: url.toString(), host, port };
 }
 
-function runScanner(args: string[]): Promise<void> {
+function runScanner(python: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(PYTHON, args, {
+    const child = spawn(python, args, {
       cwd: SCANNER_DIR,
       env: { ...process.env, PYTHONUNBUFFERED: "1" },
       stdio: ["ignore", "pipe", "pipe"],
@@ -342,6 +387,7 @@ export async function runUrlScan(rawUrl: string): Promise<ScanResult> {
     );
   }
 
+  const python = await resolvePython();
   const id = randomUUID();
   const dir = path.join(SCAN_ROOT, id);
   await mkdir(dir, { recursive: true });
@@ -353,7 +399,7 @@ export async function runUrlScan(rawUrl: string): Promise<ScanResult> {
   // Only web-facing ports: the URL is the scope, not the whole host.
   const ports = [...new Set([target.port, 80, 443, 8080, 8443])].join(",");
 
-  await runScanner([
+  await runScanner(python, [
     "-m",
     "vulnscan",
     target.host,

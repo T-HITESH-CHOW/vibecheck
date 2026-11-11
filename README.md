@@ -44,10 +44,24 @@ Auth: `/login`, `/register`, `/forgot-password`, `/reset-password`,
 
 Console: `/app`, `/app/workspaces`, `/app/projects`, `/app/projects/new`,
 `/app/projects/[projectId]`, `/app/scans`, `/app/scans/[scanId]`,
-`/app/findings`, `/app/findings/[findingId]`, `/app/verification`,
+`/app/findings`, `/app/findings/[findingId]`, `/app/contracts`,
+`/app/contracts/[contractId]`, `/app/verification`,
+`/app/verification/runs/[runId]`, `/app/evidence`, `/app/github`,
 `/app/remediation`, `/app/ai-intelligence`, `/app/omniroute`,
 `/app/application-map`, `/app/benchmarks`, `/app/reports`,
 `/app/reports/[reportId]`, `/app/integrations`, `/app/settings`.
+
+## V2 (OmniRoute, contracts, verification)
+
+See `docs/V2.md`. Apply `supabase/migrations/20261109000002_v2_omniroute.sql`
+after the core schema; it is additive and every new table is member-read-only
+under RLS. The backend adds `/v1/omniroute/*`, `/v1/contracts/*`,
+`/v1/plans/*`, `/v1/verification/*`, `/v1/workspaces/{id}/evidence` and the
+signed GitHub webhook at `/v1/integrations/github/webhook`.
+
+Secrets for the webhook: set `GITHUB_WEBHOOK_SECRET` and subscribe the GitHub
+App to `push` and `pull_request`. Unsigned deliveries are refused with 503/401
+rather than accepted.
 
 ## Setup
 

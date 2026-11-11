@@ -184,6 +184,117 @@ export interface Capabilities {
   [key: string]: unknown;
 }
 
+export type RequirementSeverity = "critical" | "high" | "medium" | "low";
+
+export interface ContractRequirementInput {
+  key: string;
+  category: string;
+  title: string;
+  statement: string;
+  severity: RequirementSeverity;
+  component_globs: string[];
+  scenario?: string;
+}
+
+export interface SecurityContract {
+  id: string;
+  workspace_id: string;
+  project_id: string | null;
+  name: string;
+  description: string | null;
+  status: string;
+  current_version: number;
+  created_at: string;
+}
+
+export interface ContractVersion {
+  id: string;
+  contract_id: string;
+  version: number;
+  status: string;
+  requirements_count: number;
+  approved_at: string | null;
+  created_at: string;
+}
+
+export interface RequirementRow {
+  id: string;
+  key: string;
+  category: string;
+  title: string;
+  statement: string;
+  severity: string;
+  component_globs: string[] | null;
+  scenario: string | null;
+}
+
+export interface OmniTool {
+  id: string;
+  name: string;
+  purpose: string;
+  assessment_types: string[];
+  permissions: string[];
+  frameworks: string[];
+  available: boolean;
+  unavailable_reason: string | null;
+  execution_status: string;
+  version: string;
+  needs_source: boolean;
+}
+
+export interface PlanStepRecord {
+  id: string;
+  tool: string;
+  category: string;
+  reason: string;
+  required: boolean;
+  depends_on: string[];
+  available: boolean;
+}
+
+export interface PlanRecord {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  status: string;
+  source: string;
+  objective: string;
+  created_at: string;
+  contract_version_id: string | null;
+  plan: { steps?: PlanStepRecord[]; notes?: string[]; unsupported?: Array<{ category: string }> };
+}
+
+export interface VerificationRunRecord {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  contract_version_id: string | null;
+  kind: string;
+  status: string;
+  fixture_version: string | null;
+  summary: { total?: number; passed?: number; failed?: number; headline?: string } | null;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface VerificationDecision {
+  requirement_key: string;
+  state: string;
+  reason: string;
+  evidence?: Array<Record<string, unknown>>;
+}
+
+export interface ExecutionRecordRow {
+  id: string;
+  step_id: string;
+  tool: string;
+  status: string;
+  attempts: number | null;
+  duration_ms: number | null;
+  detail: string | null;
+  created_at: string;
+}
+
 function backendOrigin(): string {
   const raw =
     process.env.NEXT_PUBLIC_BACKEND_URL ??
@@ -253,6 +364,7 @@ async function request<T>(
     try {
       const parsed = JSON.parse(text) as { detail?: unknown };
       if (typeof parsed.detail === "string") detail = parsed.detail;
+      else if (parsed.detail) detail = JSON.stringify(parsed.detail).slice(0, 600);
     } catch {
       detail = text.slice(0, 200) || null;
     }
@@ -306,6 +418,7 @@ async function requestBlob(
     try {
       const parsed = JSON.parse(text) as { detail?: unknown };
       if (typeof parsed.detail === "string") detail = parsed.detail;
+      else if (parsed.detail) detail = JSON.stringify(parsed.detail).slice(0, 600);
     } catch {
       detail = text.slice(0, 200) || null;
     }
@@ -507,6 +620,164 @@ export function createApiClient(supabase: SupabaseClient) {
         "POST",
         `/v1/findings/${encodeURIComponent(findingId)}/verify`,
         { body: JSON.stringify({ source_id: sourceId }) },
+      );
+    },
+
+    // ---------------------------------------------------------------- V2
+    async tools() {
+      return request<{ tools: OmniTool[] }>("GET", "/v1/omniroute/tools", { token: null });
+    },
+
+    async listContracts(workspaceId: string) {
+      return authed<{ contracts: SecurityContract[] }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/contracts`,
+      );
+    },
+
+    async getContract(contractId: string) {
+      return authed<{
+        contract: SecurityContract;
+        versions: ContractVersion[];
+        requirements: RequirementRow[];
+      }>("GET", `/v1/contracts/${encodeURIComponent(contractId)}`);
+    },
+
+    async createContract(
+      workspaceId: string,
+      payload: {
+        project_id?: string | null;
+        name: string;
+        description: string;
+        requirements: ContractRequirementInput[];
+      },
+    ) {
+      return authed<{ contract: SecurityContract; version: ContractVersion }>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/contracts`,
+        { body: JSON.stringify(payload) },
+      );
+    },
+
+    async createContractVersion(contractId: string) {
+      return authed<{ version: ContractVersion }>(
+        "POST",
+        `/v1/contracts/${encodeURIComponent(contractId)}/versions`,
+        { body: JSON.stringify({}) },
+      );
+    },
+
+    async approveContractVersion(contractId: string, versionId: string) {
+      return authed<{ version: ContractVersion }>(
+        "POST",
+        `/v1/contracts/${encodeURIComponent(contractId)}/versions/${encodeURIComponent(versionId)}/approve`,
+      );
+    },
+
+    async createPlan(
+      workspaceId: string,
+      payload: {
+        project_id: string;
+        objective: string;
+        contract_version_id?: string | null;
+        changed_files: string[];
+        allow_model: boolean;
+      },
+    ) {
+      return authed<{ plan: PlanRecord; steps: PlanStepRecord[] }>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/plans`,
+        { body: JSON.stringify(payload) },
+      );
+    },
+
+    async getPlan(planId: string) {
+      return authed<{ plan: PlanRecord; executions: ExecutionRecordRow[] }>(
+        "GET",
+        `/v1/plans/${encodeURIComponent(planId)}`,
+      );
+    },
+
+    async executePlan(planId: string) {
+      return authed<{ plan_id: string; status: string; executions: Array<Record<string, unknown>> }>(
+        "POST",
+        `/v1/plans/${encodeURIComponent(planId)}/execute`,
+      );
+    },
+
+    async runTenantIsolation(workspaceId: string, projectId: string, contractVersionId?: string) {
+      return authed<{
+        run: VerificationRunRecord;
+        results: Array<Record<string, unknown>>;
+        decisions: VerificationDecision[];
+        overall: { state: string; reason: string };
+        receipt: { id: string } | null;
+      }>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/verification/tenant-isolation`,
+        { body: JSON.stringify({ contract_version_id: contractVersionId ?? null }) },
+      );
+    },
+
+    async listVerification(workspaceId: string, projectId?: string) {
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      return authed<{ runs: VerificationRunRecord[] }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/verification${query}`,
+      );
+    },
+
+    async getVerification(runId: string) {
+      return authed<{
+        run: VerificationRunRecord;
+        results: Array<Record<string, unknown>>;
+        receipt: { id: string; payload: Record<string, unknown> } | null;
+      }>("GET", `/v1/verification/runs/${encodeURIComponent(runId)}`);
+    },
+
+    async downloadReceipt(runId: string, output: ReportOutput = "json") {
+      const path = `/v1/verification/runs/${encodeURIComponent(runId)}/receipt?output=${output}`;
+      let token = await accessToken(supabase);
+      let result = await requestBlob(path, token);
+      if (result.error?.kind === "unauthorized") {
+        const { data, error } = await supabase.auth.refreshSession();
+        if (!error && data.session) {
+          result = await requestBlob(path, data.session.access_token);
+        }
+      }
+      return result;
+    },
+
+    async evidence(workspaceId: string) {
+      return authed<{
+        plans: PlanRecord[];
+        executions: ExecutionRecordRow[];
+        verification_runs: VerificationRunRecord[];
+        verification_results: Array<Record<string, unknown>>;
+        receipts: Array<{ id: string; verification_run_id: string | null; created_at: string }>;
+      }>("GET", `/v1/workspaces/${encodeURIComponent(workspaceId)}/evidence`);
+    },
+
+    async projectFrameworks(projectId: string) {
+      return authed<{
+        project_id: string;
+        detected_from: string;
+        frameworks: Array<{
+          id: string;
+          name: string;
+          version: string | null;
+          confidence: string;
+          supported_checks: string[];
+          unsupported: string[];
+        }>;
+      }>("GET", `/v1/projects/${encodeURIComponent(projectId)}/frameworks`);
+    },
+
+    async githubEvents(workspaceId: string, projectId?: string) {
+      const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
+      return authed<{ events: Array<Record<string, unknown>> }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/github/events${query}`,
       );
     },
   };
