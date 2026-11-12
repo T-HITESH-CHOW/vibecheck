@@ -138,11 +138,52 @@ With the stack above running (`npm run dev:all`) and a fresh test account:
 
 ---
 
-## 5. Known blockers in a checkout without a database
+## 5. Authentication: the dialog, the calls, and the dashboard settings
+
+The public site has one auth dialog (`components/auth/AuthModal.tsx`, mounted by
+`AuthDialogProvider` in the marketing layout). "Run scan" opens it before any
+work is attempted, keeps the URL, and starts the scan by itself once the visitor
+is authenticated. The header's "Sign in" opens the same dialog; `/login`,
+`/register`, `/forgot-password` and `/reset-password` remain the full-page forms.
+
+Client calls (browser client, `lib/supabase/client.ts`): `signInWithPassword`,
+`signUp` (with `emailRedirectTo` → `/auth/callback?next=…`),
+`resetPasswordForEmail` (→ `/auth/callback?next=/reset-password`). Server side:
+`signOutAction` and the middleware's `getUser()` refresh the cookie session.
+
+Environment variables (frontend; `.env.local` locally, Preview + Production on
+Vercel):
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+
+The service-role key (`SUPABASE_SERVICE_ROLE_KEY`) is server-only and must never
+be exposed to the browser or prefixed with `NEXT_PUBLIC_`.
+
+Supabase dashboard → Authentication → URL configuration:
+
+- **Site URL**: `http://localhost:3000` locally, the deployed origin otherwise.
+- **Redirect URLs**: add `<origin>/auth/callback` for every origin in use (local
+  and deployed). The callback exchanges the code and then redirects, so a missing
+  entry here is the usual cause of a confirmation link landing on the Site URL.
+- **Email provider**: enabled, otherwise sign-up returns no session and no
+  confirmation mail is sent.
+- **Password policy**: the client enforces a minimum of 8 characters; keep the
+  project's minimum at 8 or lower.
+
+`next` return destinations are validated by `lib/safe-next.ts`: only relative
+same-origin paths are honoured, so `//host` and absolute URLs are refused.
+
+Not configured in this repository: GitHub OAuth sign-in (no `signInWithOAuth`
+call and no provider setup), and custom SMTP.
+
+## 6. Known blockers in a checkout without a database
 
 The following cannot be demonstrated and are not faked anywhere in the UI:
 
 - registration, login, session persistence, workspace creation/switching
+  (the dialog renders and its validation runs, but submission needs the keys
+  above; it reports "Authentication is not configured" instead of pretending)
 - project creation, uploads, scans, findings, evidence, reports
 - contract creation, approval, verification, version history
 - PDF download

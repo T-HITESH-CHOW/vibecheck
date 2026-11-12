@@ -12,8 +12,11 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
+import { useAuthDialog } from "@/components/auth/AuthDialogProvider";
 import { VibeCheckLogo } from "@/components/brand/VibeCheckLogo";
 import { cn } from "@/lib/cn";
+import { supabaseConfigured } from "@/lib/env";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import type {
   ScanFinding,
   ScanReport,
@@ -49,6 +52,33 @@ type State =
   | { kind: "scanning" }
   | { kind: "done"; result: ScanResult }
   | { kind: "error"; message: string };
+
+/** Survives the email-confirmation round trip, so the scan resumes afterwards. */
+const PENDING_SCAN_KEY = "vibecheck:pending-scan";
+
+function rememberPendingScan(url: string) {
+  try {
+    window.sessionStorage.setItem(PENDING_SCAN_KEY, url);
+  } catch {
+    // Storage can be blocked; the in-memory copy still resumes this page.
+  }
+}
+
+function readPendingScan(): string | null {
+  try {
+    return window.sessionStorage.getItem(PENDING_SCAN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function forgetPendingScan() {
+  try {
+    window.sessionStorage.removeItem(PENDING_SCAN_KEY);
+  } catch {
+    // Nothing to clean up.
+  }
+}
 
 const PROGRESS = [
   "Resolving the host and checking which ports answer",
@@ -554,6 +584,8 @@ export function ScanConsole() {
   const [seconds, setSeconds] = useState(0);
   const [initialUrl, setInitialUrl] = useState("");
   const resultRef = useRef<HTMLDivElement>(null);
+  const { openAuth } = useAuthDialog();
+  const pendingUrlRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (state.kind !== "scanning") return;
@@ -571,7 +603,7 @@ export function ScanConsole() {
     }
   }, [state.kind]);
 
-  const start = async (url: string) => {
+  const runScan = async (url: string) => {
     setState({ kind: "scanning" });
 
     const controller = new AbortController();
@@ -595,6 +627,16 @@ export function ScanConsole() {
         return;
       }
 
+      // The session expired (or never existed): ask for sign-in and keep the URL
+      // so the scan starts by itself once the visitor is authenticated.
+      if (response.status === 401) {
+        pendingUrlRef.current = url;
+        rememberPendingScan(url);
+        setState({ kind: "idle" });
+        openAuth({ next: "/scan", onAuthenticated: resumePendingScan });
+        return;
+      }
+
       setState({
         kind: "error",
         message:
@@ -615,6 +657,42 @@ export function ScanConsole() {
     }
   };
 
+  // The scan callback is kept in a ref so the auth dialog always resumes the
+  // latest render's scanner, not the closure from the click that opened it.
+  const runScanRef = useRef(runScan);
+  useEffect(() => {
+    runScanRef.current = runScan;
+  });
+
+  const resumePendingScan = () => {
+    const pending = pendingUrlRef.current ?? readPendingScan();
+    pendingUrlRef.current = null;
+    forgetPendingScan();
+    if (pending) void runScanRef.current(pending);
+  };
+
+  /**
+   * Signed-out visitors get the sign-in dialog before any work is attempted;
+   * signed-in ones go straight to the scan.
+   */
+  const requestScan = async (url: string) => {
+    if (supabaseConfigured()) {
+      try {
+        const { data } = await getSupabaseBrowserClient().auth.getSession();
+        if (!data.session) {
+          pendingUrlRef.current = url;
+          rememberPendingScan(url);
+          openAuth({ next: "/scan", onAuthenticated: resumePendingScan });
+          return;
+        }
+      } catch {
+        // If the session cannot be read, let the API answer; that path prompts too.
+      }
+    }
+
+    await runScan(url);
+  };
+
   // A shared or bookmarked /scan?url=... link scans straight away; this is also
   // what a form submit before hydration falls back to.
   const queryHandled = useRef(false);
@@ -629,13 +707,36 @@ export function ScanConsole() {
 
     setInitialUrl(requested);
     window.history.replaceState(null, "", window.location.pathname);
-    void start(requested);
+    void requestScan(requested);
+  }, []);
+
+  // Arriving back from a confirmation link: resume the scan that was pending
+  // before authentication instead of making the visitor start again.
+  const resumedOnMount = useRef(false);
+  useEffect(() => {
+    if (resumedOnMount.current) return;
+    resumedOnMount.current = true;
+
+    const pending = readPendingScan();
+    if (!pending || !supabaseConfigured()) return;
+
+    void (async () => {
+      try {
+        const { data } = await getSupabaseBrowserClient().auth.getSession();
+        if (!data.session) return;
+        pendingUrlRef.current = pending;
+        setInitialUrl(pending);
+        resumePendingScan();
+      } catch {
+        // Leave the saved URL in place; the next scan attempt asks for signs in.
+      }
+    })();
   }, []);
 
   return (
     <div>
       <ScanForm
-        onSubmit={start}
+        onSubmit={requestScan}
         busy={state.kind === "scanning"}
         initialUrl={initialUrl}
       />

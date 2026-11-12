@@ -53,7 +53,27 @@ export async function createWorkspaceAction(
     return { ok: false, message: "Give the workspace a name (2–80 characters)." };
   }
 
-  const { supabase } = await requireSession();
+  const { supabase, memberships } = await requireSession();
+
+  // A retried submit (double click, refreshed POST) must not create a second
+  // workspace with the same name for the same owner.
+  const existing = memberships.find(
+    (membership) =>
+      membership.workspace.name.trim().toLowerCase() ===
+      parsed.data.name.trim().toLowerCase(),
+  );
+  if (existing) {
+    const store = await cookies();
+    store.set(WORKSPACE_COOKIE, existing.workspace.id, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 365,
+    });
+    revalidatePath("/app", "layout");
+    return { ok: true };
+  }
 
   // create_workspace() inserts the workspace and the owner membership in one
   // transaction under security definer rights, so a half-created workspace is

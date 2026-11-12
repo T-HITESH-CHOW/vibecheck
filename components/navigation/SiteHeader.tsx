@@ -4,14 +4,19 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Menu, X } from "lucide-react";
+import { useAuthDialog } from "@/components/auth/AuthDialogProvider";
 import { VibeCheckLogo } from "@/components/brand/VibeCheckLogo";
 import { primaryNav, secondaryNav } from "@/lib/content";
 import { cn } from "@/lib/cn";
+import { supabaseConfigured } from "@/lib/env";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export function SiteHeader() {
   const pathname = usePathname();
+  const { openAuth } = useAuthDialog();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
   const panelRef = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
 
@@ -25,6 +30,27 @@ export function SiteHeader() {
   useEffect(() => {
     setOpen(false);
   }, [pathname]);
+
+  // The public header reflects the real session, so a returning visitor sees
+  // "Open console" instead of being asked to sign in again.
+  useEffect(() => {
+    if (!supabaseConfigured()) return;
+    let active = true;
+    const supabase = getSupabaseBrowserClient();
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (active) setSignedIn(Boolean(data.session));
+    });
+
+    const { data: subscription } = supabase.auth.onAuthStateChange(
+      (_event, session) => setSignedIn(Boolean(session)),
+    );
+
+    return () => {
+      active = false;
+      subscription.subscription.unsubscribe();
+    };
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -103,6 +129,19 @@ export function SiteHeader() {
               {item.label}
             </Link>
           ))}
+          {signedIn ? (
+            <Link href="/app" className="mono link-underline py-2 text-lavender hover:text-fog">
+              Open console
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openAuth({ next: "/app" })}
+              className="mono link-underline py-2 text-muted transition-colors hover:text-fog"
+            >
+              Sign in
+            </button>
+          )}
           <Link href="/about#early-access" className="btn btn-primary h-[38px] text-[10px]">
             Get Early Access
             <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -155,10 +194,24 @@ export function SiteHeader() {
               </li>
             ))}
           </ul>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              if (signedIn) {
+                window.location.assign("/app");
+                return;
+              }
+              openAuth({ next: "/app" });
+            }}
+            className="btn btn-outline mt-6 w-full"
+          >
+            {signedIn ? "Open console" : "Sign in"}
+          </button>
           <Link
             href="/about#early-access"
             onClick={() => setOpen(false)}
-            className="btn btn-primary mt-6 w-full"
+            className="btn btn-primary mt-3 w-full"
           >
             Get Early Access
           </Link>

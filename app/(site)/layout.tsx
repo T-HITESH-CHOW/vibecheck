@@ -1,3 +1,4 @@
+import { AuthDialogProvider } from "@/components/auth/AuthDialogProvider";
 import { SiteHeader } from "@/components/navigation/SiteHeader";
 import { SiteFooter } from "@/components/navigation/SiteFooter";
 
@@ -16,9 +17,12 @@ export default function SiteLayout({
       >
         Skip to content
       </a>
-      <SiteHeader />
-      <main id="main">{children}</main>
-      <SiteFooter />
+      {/* One auth dialog for the public site: every CTA opens the same form. */}
+      <AuthDialogProvider>
+        <SiteHeader />
+        <main id="main">{children}</main>
+        <SiteFooter />
+      </AuthDialogProvider>
     </>
   );
 }

@@ -12,18 +12,13 @@ import {
   Submit,
   useAsyncAction,
 } from "@/components/auth/AuthCard";
+import { safeNextPath } from "@/lib/safe-next";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
-
-/** Only relative in-app paths: an absolute value here would be an open redirect. */
-function safeNext(raw: string | null): string {
-  if (!raw) return "/app";
-  return raw.startsWith("/") && !raw.startsWith("//") ? raw : "/app";
-}
 
 function RegisterForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const next = safeNext(params.get("next"));
+  const next = safeNextPath(params.get("next"));
   const { pending, error, run } = useAsyncAction();
   const [emailSent, setEmailSent] = useState(false);
 

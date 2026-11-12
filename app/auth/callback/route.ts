@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { safeNextPath } from "@/lib/safe-next";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 
 /**
@@ -11,11 +12,9 @@ import { getSupabaseServerClient } from "@/lib/supabase/server";
 export async function GET(request: NextRequest) {
   const url = request.nextUrl;
   const code = url.searchParams.get("code");
-  const nextParam = url.searchParams.get("next") ?? "/app";
-
-  // Only relative in-app paths are accepted: an absolute URL here would be an
-  // open redirect.
-  const next = nextParam.startsWith("/") ? nextParam : "/app";
+  // Only relative in-app paths are accepted: an absolute URL, a protocol
+  // relative `//host` or a backslash variant here would be an open redirect.
+  const next = safeNextPath(url.searchParams.get("next"));
 
   if (!code) {
     return NextResponse.redirect(new URL("/login?error=missing_code", url.origin));
