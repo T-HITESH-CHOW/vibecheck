@@ -360,15 +360,26 @@ class AdvisoryDB:
             return self._conn
         if not self.path.is_file():
             return None
+        conn: sqlite3.Connection | None = None
         try:
             # Read-only: a scan must never modify or create the database.
             uri = f"file:{self.path}?mode=ro"
-            self._conn = sqlite3.connect(uri, uri=True)
-            self._conn.row_factory = sqlite3.Row
-            self._conn.execute("SELECT 1 FROM advisory LIMIT 1")
+            conn = sqlite3.connect(uri, uri=True)
+            conn.row_factory = sqlite3.Row
+            conn.execute("SELECT 1 FROM advisory LIMIT 1")
         except sqlite3.Error as exc:
+            # sqlite3.connect() is lazy: a corrupt file opens fine and only
+            # fails on the first statement. Dropping the connection without
+            # closing it leaked an OS file handle, which on Windows kept the
+            # file locked (and undeletable) for the life of the process.
             self._load_error = str(exc)
-            self._conn = None
+            if conn is not None:
+                try:
+                    conn.close()
+                except sqlite3.Error:
+                    pass
+            conn = None
+        self._conn = conn
         return self._conn
 
     def close(self) -> None:

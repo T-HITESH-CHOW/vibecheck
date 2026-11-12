@@ -175,6 +175,18 @@ class DatabaseTests(unittest.TestCase):
         self.assertFalse(db.available)
         self.assertEqual([], db.lookup("nginx", "1.18.0"))
 
+    def test_corrupt_database_releases_its_file_handle(self):
+        # sqlite3.connect() is lazy: the corrupt file opens and only fails on
+        # the first statement. That failed connection still owns an OS handle,
+        # so it has to be closed -- otherwise the file stays locked (Windows)
+        # and cannot be replaced or removed.
+        bad = Path(self.tmp.name) / "locked.sqlite3"
+        bad.write_text("not a database", encoding="utf-8")
+        db = advisories.AdvisoryDB(bad)
+        self.assertFalse(db.available)
+        bad.unlink()      # PermissionError here means a leaked connection
+        self.assertFalse(bad.exists())
+
 
 class FingerprintIntegrationTests(unittest.TestCase):
     def setUp(self):

@@ -267,6 +267,27 @@ class NativeProbeTests(unittest.IsolatedAsyncioTestCase):
         svc = await probe_port("127.0.0.1", "127.0.0.1", port, 0.4)
         self.assertEqual("closed", svc.state)
 
+    async def test_closed_port_is_closed_through_the_tls_branch_too(self):
+        # A port that would be handshaked first must still come back closed: a
+        # refused connect is proof of a dead listener, not a firewall story.
+        wire = await Wire(ssh_handler).start()
+        port = wire.port
+        await wire.close()
+        with mock.patch.object(scanner, "TLS_PORTS", {port}):
+            svc = await probe_port("127.0.0.1", "127.0.0.1", port, 0.4)
+        self.assertEqual("closed", svc.state)
+        self.assertEqual("", svc.service)
+
+    async def test_a_connect_that_gets_no_answer_is_still_filtered(self):
+        # The floor that lets Windows report a refusal must not turn silence
+        # into "closed": nothing answered, so nothing is claimed.
+        async def silent(*_args, **_kwargs):
+            raise TimeoutError("connect timed out")
+
+        with mock.patch.object(scanner, "_open_tcp", silent):
+            svc = await probe_port("127.0.0.1", "127.0.0.1", 61023, 0.4)
+        self.assertEqual("filtered", svc.state)
+
 
 class EvidenceRenderingTests(unittest.TestCase):
     """Binary handshakes prove identity but do not belong on a finding card."""

@@ -8,6 +8,7 @@ import re
 import socket
 import ssl
 import struct
+import sys
 import tempfile
 import time
 import os
@@ -16,6 +17,15 @@ from dataclasses import dataclass, field
 DEFAULT_TIMEOUT = 2.5
 MAX_BANNER = 4096
 MAX_HTTP_BODY = 65536
+
+# Windows answers a refused loopback connect only when its SYN retransmit timer
+# expires (roughly two seconds), instead of sending an immediate RST the way
+# Linux does. A connect phase bounded by a 0.4s scan budget therefore gave up
+# before the refusal arrived and reported a closed port as ``filtered``. The
+# handshake gets its own floor so the OS can answer; identification still runs
+# inside the caller's budget on the very same socket, so this costs no extra
+# connection.
+CONNECT_FLOOR = 3.0 if sys.platform == "win32" else 0.0
 
 # Ports that need a purpose-built payload to make the service talk.
 PROBES: dict[int, bytes] = {
@@ -265,6 +275,36 @@ def _tls_details(writer, host: str) -> dict:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
+def _connect_blocking(host: str, port: int, timeout: float) -> socket.socket:
+    """TCP connect through the OS, so its errno survives.
+
+    The event loop's own connect surfaces a cancellation as a generic timeout,
+    which is indistinguishable from a genuinely silent target. A blocking
+    connect in a worker thread keeps ``ConnectionRefusedError`` (closed) and
+    ``TimeoutError`` (filtered) apart, and works the same on every platform.
+    """
+    return socket.create_connection((host, port), timeout)
+
+
+async def _open_tcp(host: str, port: int, timeout: float) -> tuple:
+    """Connect once and hand the established socket to asyncio.
+
+    Reusing the socket means the probe still costs a single connection: the
+    banner, HTTP request and TLS handshake all ride the socket opened here.
+    """
+    budget = max(timeout, CONNECT_FLOOR)
+    try:
+        sock = await asyncio.to_thread(_connect_blocking, host, port, budget)
+    except (TimeoutError, asyncio.TimeoutError) as exc:
+        raise TimeoutError("connect timed out") from exc
+    try:
+        sock.setblocking(False)
+        return await asyncio.open_connection(sock=sock)
+    except BaseException:
+        sock.close()
+        raise
+
+
 async def tls_session(host: str, port: int, timeout: float, *,
                       want_http: bool = False) -> tuple[dict, dict | None, bytes]:
     """One TLS connection: handshake, optional HTTPS GET and greeting.
@@ -273,13 +313,27 @@ async def tls_session(host: str, port: int, timeout: float, *,
     HTTP response used to come from two separate connections; both now share
     this socket, so a TLS port costs one connection instead of three.
     """
+    sock = None
     try:
+        sock = await asyncio.to_thread(_connect_blocking, host, port,
+                                       max(timeout, CONNECT_FLOOR))
+    except (TimeoutError, asyncio.TimeoutError):
+        return {"ok": False, "error": "timeout"}, None, b""
+    except OSError as exc:
+        # A refused handshake proves the port is closed. Reporting it as
+        # "filtered" would hide a dead service behind a firewall story.
+        return ({"ok": False,
+                 "error": f"connect refused ({type(exc).__name__})"}, None, b"")
+    try:
+        sock.setblocking(False)
         reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(host, port, ssl=_tls_context(),
+            asyncio.open_connection(sock=sock, ssl=_tls_context(),
                                     server_hostname=host), timeout)
-    except asyncio.TimeoutError:
+    except (asyncio.TimeoutError, TimeoutError):
+        sock.close()
         return {"ok": False, "error": "timeout"}, None, b""
     except Exception as exc:
+        sock.close()
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}, None, b""
     try:
         info = _tls_details(writer, host)
@@ -688,12 +742,13 @@ async def probe_port(host: str, ip: str, port: int, timeout: float) -> PortServi
             return svc
 
     try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(ip, port), timeout)
-    except asyncio.TimeoutError:
+        # Bounded inside _open_tcp by the connect floor; the socket it returns
+        # is the one every later probe uses.
+        reader, writer = await _open_tcp(ip, port, timeout)
+    except (asyncio.TimeoutError, TimeoutError):
         svc.state = "filtered"
         return svc
-    except (ConnectionRefusedError, OSError):
+    except OSError:
         svc.state = "closed"
         return svc
     svc.state = "open"

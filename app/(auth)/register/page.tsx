@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 
 import {
   Alert,
@@ -13,8 +14,17 @@ import {
 } from "@/components/auth/AuthCard";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
-export default function RegisterPage() {
-  const { pending, error, done, run } = useAsyncAction();
+/** Only relative in-app paths: an absolute value here would be an open redirect. */
+function safeNext(raw: string | null): string {
+  if (!raw) return "/app";
+  return raw.startsWith("/") && !raw.startsWith("//") ? raw : "/app";
+}
+
+function RegisterForm() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const next = safeNext(params.get("next"));
+  const { pending, error, run } = useAsyncAction();
   const [emailSent, setEmailSent] = useState(false);
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -38,11 +48,23 @@ export default function RegisterPage() {
         email,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=/app`,
+          // The confirmation link returns to the page the visitor was on, not
+          // always the dashboard.
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
         },
       });
       if (signUpError) return signUpError.message;
-      if (!data.session) setEmailSent(true);
+
+      if (!data.session) {
+        // Confirmation is required: the callback route finishes the journey.
+        setEmailSent(true);
+        return null;
+      }
+
+      // Confirmation is disabled on this project: there is already a session,
+      // so go where the visitor was headed instead of leaving them here.
+      router.replace(next);
+      router.refresh();
       return null;
     });
   }
@@ -54,7 +76,10 @@ export default function RegisterPage() {
       footer={
         <p className="mono-sm text-ash">
           Already registered?{" "}
-          <Link href="/login" className="text-lavender hover:text-fog">
+          <Link
+            href={`/login?next=${encodeURIComponent(next)}`}
+            className="text-lavender hover:text-fog"
+          >
             Sign in
           </Link>
         </p>
@@ -65,9 +90,6 @@ export default function RegisterPage() {
           Check your inbox for the confirmation link. Your workspace is created
           the first time you sign in.
         </Notice>
-      ) : null}
-      {done && !emailSent ? (
-        <Notice>Account created. Redirecting to your workspace…</Notice>
       ) : null}
       <form onSubmit={onSubmit} className="space-y-4">
         {error ? <Alert>{error}</Alert> : null}
@@ -99,6 +121,19 @@ export default function RegisterPage() {
         />
         <Submit pending={pending}>Create account</Submit>
       </form>
+      {next !== "/app" ? (
+        <p className="mono-sm mt-4 text-ash">
+          You will return to the page you started from after signing in.
+        </p>
+      ) : null}
     </AuthCard>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={<div className="panel h-72 animate-pulse" />}>
+      <RegisterForm />
+    </Suspense>
   );
 }

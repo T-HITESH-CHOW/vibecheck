@@ -13,6 +13,8 @@ export const config = {
      * the marketing pages skip the middleware entirely.
      */
     "/app/:path*",
+    /* Real scans are gated: without this the route runs unauthenticated. */
+    "/api/scan/:path*",
     "/login",
     "/register",
     "/forgot-password",
