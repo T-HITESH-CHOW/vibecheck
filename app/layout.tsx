@@ -1,25 +1,43 @@
 import type { Metadata, Viewport } from "next";
-import { Space_Grotesk, Inter, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const spaceGrotesk = Space_Grotesk({
-  subsets: ["latin"],
+/**
+ * Fonts are self-hosted, not fetched from Google at build time.
+ *
+ * `next/font/google` downloads the CSS and font files while building, so a
+ * blocked or changing fonts.googleapis.com response fails the whole build
+ * (Vercel: "Cannot read properties of null (reading '1')" inside the Google
+ * font loader). These are the same variable woff2 files the PDF renderer
+ * already ships, so the UI and the reports stay on the same typefaces.
+ * Weight ranges match what the fonts actually contain (see
+ * `scanner-service/vulnscan/branding.py`).
+ */
+const spaceGrotesk = localFont({
+  src: "./fonts/space-grotesk-latin.woff2",
+  weight: "300 700",
+  style: "normal",
   variable: "--font-space-grotesk",
   display: "swap",
-  weight: ["400", "500", "600", "700"],
+  fallback: ["ui-sans-serif", "system-ui", "sans-serif"],
 });
 
-const inter = Inter({
-  subsets: ["latin"],
+const inter = localFont({
+  src: "./fonts/inter-latin.woff2",
+  weight: "100 900",
+  style: "normal",
   variable: "--font-inter",
   display: "swap",
+  fallback: ["ui-sans-serif", "system-ui", "sans-serif"],
 });
 
-const jetbrains = JetBrains_Mono({
-  subsets: ["latin"],
+const jetbrains = localFont({
+  src: "./fonts/jetbrains-mono-latin.woff2",
+  weight: "400 700",
+  style: "normal",
   variable: "--font-jetbrains",
   display: "swap",
-  weight: ["400", "500"],
+  fallback: ["ui-monospace", "SFMono-Regular", "monospace"],
 });
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "https://vibecheck.dev";
