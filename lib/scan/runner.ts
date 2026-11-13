@@ -66,7 +66,20 @@ function canRunPython(command: string): Promise<boolean> {
 }
 
 async function resolvePython(): Promise<string> {
-  if (process.env.SCANNER_PYTHON) return process.env.SCANNER_PYTHON;
+  // A configured interpreter is honoured, but it still has to pass the same
+  // version check: a path to Python 3.9 (or a typo) must fail here with the
+  // real reason, not later as "the scanner could not be started".
+  const configured = process.env.SCANNER_PYTHON?.trim();
+  if (configured) {
+    if (await canRunPython(configured)) {
+      cachedPython = configured;
+      return configured;
+    }
+    throw new ScanError(
+      503,
+      `SCANNER_PYTHON is set to "${configured}", but that interpreter could not be started or is older than Python 3.10. Point it at a Python 3.10+ interpreter, or unset it to let the scanner find one.`,
+    );
+  }
   if (cachedPython) return cachedPython;
 
   for (const candidate of PYTHON_CANDIDATES) {
