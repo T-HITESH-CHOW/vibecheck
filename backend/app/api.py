@@ -58,6 +58,10 @@ class GitHubImportCreate(BaseModel):
     ref: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9._/-]+$")
 
 
+class GitHubInstallationCreate(BaseModel):
+    installation_id: int = Field(ge=1)
+
+
 class BenchmarkCreate(BaseModel):
     corpus_version: str = Field(default="v1", pattern=r"^[a-z0-9._-]{1,32}$")
     kinds: list[str] | None = None
@@ -300,6 +304,86 @@ async def import_github_repository(
         owner=body.owner,
         repo=body.repo,
         ref=body.ref,
+    )
+
+
+@app.get("/v1/workspaces/{workspace_id}/integrations/github/installations")
+async def list_github_installations(
+    workspace_id: str,
+    principal: Principal = Depends(get_current_user),
+    service: ScanService = Depends(get_scan_service),
+) -> dict[str, Any]:
+    installations = await service.list_github_installations(
+        principal, workspace_id=workspace_id
+    )
+    return {"installations": installations}
+
+
+@app.post(
+    "/v1/workspaces/{workspace_id}/integrations/github/installations",
+    status_code=status.HTTP_201_CREATED,
+)
+async def connect_github_installation(
+    workspace_id: str,
+    body: GitHubInstallationCreate,
+    principal: Principal = Depends(get_current_user),
+    service: ScanService = Depends(get_scan_service),
+) -> dict[str, Any]:
+    installation = await service.connect_github_installation(
+        principal, workspace_id=workspace_id, installation_id=body.installation_id
+    )
+    return {"installation": installation}
+
+
+@app.delete("/v1/workspaces/{workspace_id}/integrations/github/installations/{installation_id}")
+async def disconnect_github_installation(
+    workspace_id: str,
+    installation_id: int,
+    principal: Principal = Depends(get_current_user),
+    service: ScanService = Depends(get_scan_service),
+) -> dict[str, Any]:
+    return await service.disconnect_github_installation(
+        principal, workspace_id=workspace_id, installation_id=installation_id
+    )
+
+
+@app.get("/v1/workspaces/{workspace_id}/integrations/github/repositories")
+async def list_github_repositories(
+    workspace_id: str,
+    principal: Principal = Depends(get_current_user),
+    service: ScanService = Depends(get_scan_service),
+) -> dict[str, Any]:
+    return await service.list_github_repositories(principal, workspace_id=workspace_id)
+
+
+@app.get(
+    "/v1/workspaces/{workspace_id}/integrations/github/repositories/{owner}/{repo}/branches"
+)
+async def list_github_branches(
+    workspace_id: str,
+    owner: str,
+    repo: str,
+    principal: Principal = Depends(get_current_user),
+    service: ScanService = Depends(get_scan_service),
+) -> dict[str, Any]:
+    return await service.list_github_branches(
+        principal, workspace_id=workspace_id, owner=owner, repo=repo
+    )
+
+
+@app.get(
+    "/v1/workspaces/{workspace_id}/integrations/github/repositories/{owner}/{repo}/commits"
+)
+async def list_github_commits(
+    workspace_id: str,
+    owner: str,
+    repo: str,
+    ref: str | None = Query(None, max_length=200, pattern=r"^[A-Za-z0-9._/-]+$"),
+    principal: Principal = Depends(get_current_user),
+    service: ScanService = Depends(get_scan_service),
+) -> dict[str, Any]:
+    return await service.list_github_commits(
+        principal, workspace_id=workspace_id, owner=owner, repo=repo, ref=ref
     )
 
 

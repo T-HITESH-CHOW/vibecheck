@@ -324,6 +324,223 @@ class ScanService:
             "source": source,
         }
 
+    # --------------------------------------------------------- github app
+
+    def _github_app(self) -> Any:
+        """Configured App or an explicit 503; never a simulated connection."""
+        from app.integrations.github import GitHubApp
+
+        app = GitHubApp.from_settings()
+        if not app.configured:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "The GitHub App is not configured on this deployment, so no repository can be read.",
+            )
+        return app
+
+    async def _github_installation_ids(self, workspace_id: str) -> set[int]:
+        rows = await self._repo.list_github_installations(workspace_id)
+        return {
+            int(row["installation_id"])
+            for row in rows
+            if row.get("installation_id") is not None
+        }
+
+    async def _require_connected_repository(
+        self, app: Any, workspace_id: str, owner: str, repo: str
+    ) -> int:
+        """A repository is only readable when its installation is linked to this workspace."""
+        from app.integrations.github import GitHubError
+
+        ids = await self._github_installation_ids(workspace_id)
+        if not ids:
+            raise HTTPException(
+                403,
+                "No GitHub App installation is connected to this workspace.",
+            )
+        try:
+            installation_id = await app.installation_for(owner, repo)
+        except GitHubError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+        if installation_id not in ids:
+            raise HTTPException(
+                403,
+                "That repository belongs to a GitHub installation that is not connected to this workspace.",
+            )
+        return installation_id
+
+    async def list_github_installations(
+        self, principal: Principal, *, workspace_id: str
+    ) -> list[dict[str, Any]]:
+        role = await self._role(principal, workspace_id)
+        require_role(role, READ_ROLES)
+
+        rows = await self._repo.list_github_installations(workspace_id)
+        return [
+            {
+                "installation_id": int(row["installation_id"]),
+                "account_login": row.get("account_login"),
+                "repository_selection": row.get("repository_selection"),
+                "created_at": row.get("created_at"),
+            }
+            for row in rows
+        ]
+
+    async def connect_github_installation(
+        self, principal: Principal, *, workspace_id: str, installation_id: int
+    ) -> dict[str, Any]:
+        """Verify the installation with GitHub, then link it to the workspace.
+
+        The id comes from the browser, so it is checked against the App rather
+        than trusted: an installation that belongs to another App is refused.
+        """
+        from app.integrations.github import GitHubError
+
+        role = await self._role(principal, workspace_id)
+        require_role(role, ("owner", "admin"))
+
+        app = self._github_app()
+        try:
+            info = await app.get_installation(installation_id)
+        except GitHubError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+
+        account = info.get("account") if isinstance(info.get("account"), dict) else {}
+        row = await self._repo.save_github_installation(
+            {
+                "workspace_id": workspace_id,
+                "installation_id": int(installation_id),
+                "account_login": (account or {}).get("login"),
+                "repository_selection": info.get("repository_selection"),
+                "permissions": info.get("permissions") or {},
+                "revoked_at": None,
+            }
+        )
+        await self._repo.audit(
+            {
+                "workspace_id": workspace_id,
+                "actor_id": principal.id,
+                "action": "github.installation.connected",
+                "entity_type": "github_installation",
+                "entity_id": str(installation_id),
+                "metadata": {"account_login": (account or {}).get("login")},
+            }
+        )
+        return {
+            "installation_id": int(installation_id),
+            "account_login": row.get("account_login"),
+            "repository_selection": row.get("repository_selection"),
+            "created_at": row.get("created_at"),
+        }
+
+    async def disconnect_github_installation(
+        self, principal: Principal, *, workspace_id: str, installation_id: int
+    ) -> dict[str, Any]:
+        role = await self._role(principal, workspace_id)
+        require_role(role, ("owner", "admin"))
+
+        await self._repo.revoke_github_installation(workspace_id, int(installation_id))
+        await self._repo.audit(
+            {
+                "workspace_id": workspace_id,
+                "actor_id": principal.id,
+                "action": "github.installation.disconnected",
+                "entity_type": "github_installation",
+                "entity_id": str(installation_id),
+                "metadata": {},
+            }
+        )
+        return {"installation_id": int(installation_id), "revoked": True}
+
+    async def list_github_repositories(
+        self, principal: Principal, *, workspace_id: str
+    ) -> dict[str, Any]:
+        """Repositories the workspace's own installations can read."""
+        from app.integrations.github import GitHubError
+
+        role = await self._role(principal, workspace_id)
+        require_role(role, READ_ROLES)
+
+        app = self._github_app()
+        rows = await self._repo.list_github_installations(workspace_id)
+
+        repositories: list[dict[str, Any]] = []
+        problems: list[dict[str, Any]] = []
+        for row in rows:
+            installation_id = int(row["installation_id"])
+            try:
+                found = await app.list_repositories(installation_id)
+            except GitHubError as exc:
+                # One revoked installation must not blank the whole list.
+                problems.append(
+                    {"installation_id": installation_id, "detail": exc.message}
+                )
+                continue
+            for repo in found:
+                owner = (repo.get("owner") or {}).get("login") or ""
+                repositories.append(
+                    {
+                        "owner": owner,
+                        "name": repo.get("name"),
+                        "full_name": repo.get("full_name"),
+                        "private": bool(repo.get("private")),
+                        "default_branch": repo.get("default_branch"),
+                        "installation_id": installation_id,
+                    }
+                )
+
+        return {
+            "configured": True,
+            "installations": [
+                {
+                    "installation_id": int(row["installation_id"]),
+                    "account_login": row.get("account_login"),
+                    "repository_selection": row.get("repository_selection"),
+                }
+                for row in rows
+            ],
+            "repositories": repositories,
+            "problems": problems,
+        }
+
+    async def list_github_branches(
+        self, principal: Principal, *, workspace_id: str, owner: str, repo: str
+    ) -> dict[str, Any]:
+        from app.integrations.github import GitHubError
+
+        role = await self._role(principal, workspace_id)
+        require_role(role, READ_ROLES)
+
+        app = self._github_app()
+        await self._require_connected_repository(app, workspace_id, owner, repo)
+        try:
+            branches = await app.list_branches(owner, repo)
+        except GitHubError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+        return {"owner": owner, "repo": repo, "branches": branches}
+
+    async def list_github_commits(
+        self,
+        principal: Principal,
+        *,
+        workspace_id: str,
+        owner: str,
+        repo: str,
+        ref: str | None = None,
+    ) -> dict[str, Any]:
+        from app.integrations.github import GitHubError
+
+        role = await self._role(principal, workspace_id)
+        require_role(role, READ_ROLES)
+
+        app = self._github_app()
+        await self._require_connected_repository(app, workspace_id, owner, repo)
+        try:
+            commits = await app.list_commits(owner, repo, ref)
+        except GitHubError as exc:
+            raise HTTPException(exc.status_code, exc.message) from exc
+        return {"owner": owner, "repo": repo, "ref": ref, "commits": commits}
+
     async def import_github_repository(
         self,
         principal: Principal,

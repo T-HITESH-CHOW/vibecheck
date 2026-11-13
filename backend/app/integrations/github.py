@@ -107,6 +107,81 @@ class GitHubApp:
             )
         return str(response.json()["token"])
 
+    async def get_installation(self, installation_id: int) -> dict:
+        """Metadata for one installation, used to verify a claimed id."""
+        url = f"{self.api_base}/app/installations/{installation_id}"
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(url, headers=self._headers(self.app_jwt()))
+        if response.status_code == 404:
+            raise GitHubError(
+                "GitHub does not know that installation for this App.", 404
+            )
+        if response.status_code != 200:
+            raise GitHubError(
+                f"GitHub refused the installation lookup ({response.status_code}).", 502
+            )
+        return dict(response.json() or {})
+
+    async def list_branches(
+        self, owner: str, repo: str, *, per_page: int = 100
+    ) -> list[dict]:
+        """Branch names and head SHAs for a repository the App can read."""
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        url = f"{self.api_base}/repos/{owner}/{repo}/branches"
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                url, headers=self._headers(token), params={"per_page": per_page}
+            )
+        if response.status_code == 404:
+            raise GitHubError("That repository was not found.", 404)
+        if response.status_code != 200:
+            raise GitHubError(
+                f"GitHub refused the branch list ({response.status_code}).", 502
+            )
+        branches = []
+        for row in response.json() or []:
+            branches.append(
+                {
+                    "name": str(row.get("name") or ""),
+                    "sha": str((row.get("commit") or {}).get("sha") or ""),
+                    "protected": bool(row.get("protected")),
+                }
+            )
+        return branches
+
+    async def list_commits(
+        self, owner: str, repo: str, ref: str | None = None, *, per_page: int = 20
+    ) -> list[dict]:
+        """Recent commits, optionally for one branch or tag."""
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        params: dict[str, str | int] = {"per_page": per_page}
+        if ref:
+            params["sha"] = ref
+        url = f"{self.api_base}/repos/{owner}/{repo}/commits"
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(url, headers=self._headers(token), params=params)
+        if response.status_code == 404:
+            raise GitHubError("That repository or ref was not found.", 404)
+        if response.status_code != 200:
+            raise GitHubError(
+                f"GitHub refused the commit list ({response.status_code}).", 502
+            )
+        commits = []
+        for row in response.json() or []:
+            commit = row.get("commit") or {}
+            author = commit.get("author") or {}
+            commits.append(
+                {
+                    "sha": str(row.get("sha") or ""),
+                    "message": str(commit.get("message") or "").split("\n")[0][:200],
+                    "author": str(author.get("name") or ""),
+                    "date": str(author.get("date") or ""),
+                }
+            )
+        return commits
+
     async def list_repositories(self, installation_id: int) -> list[dict]:
         token = await self.installation_token(installation_id)
         async with httpx.AsyncClient(timeout=30) as client:

@@ -177,7 +177,48 @@ same-origin paths are honoured, so `//host` and absolute URLs are refused.
 Not configured in this repository: GitHub OAuth sign-in (no `signInWithOAuth`
 call and no provider setup), and custom SMTP.
 
-## 6. Known blockers in a checkout without a database
+## 6. GitHub App: connection, repositories, branches and commits
+
+The GitHub integration is a read-only App, not an OAuth login. One installation
+belongs to one workspace (`public.github_installations`), and every repository
+read is checked against that workspace.
+
+Flow:
+
+1. Owner/admin opens **Settings → GitHub → Connect GitHub**.
+2. `/api/integrations/github/install` checks the session and the admin role,
+then redirects to `https://github.com/apps/<GITHUB_APP_SLUG>/installations/new`
+with an HMAC-signed, 10-minute `state` carrying the workspace and user.
+3. GitHub returns to the App's **Setup URL**, `/api/integrations/github/callback`.
+That route verifies the state signature, expiry and the signed-in user, then
+calls the backend, which re-checks the role and verifies the installation with
+GitHub before inserting the row.
+4. A project's **GitHub import** panel lists the repositories those installations
+expose, then the branches, then recent commits. The import is pinned to the
+selected commit SHA; manual `owner/name` entry remains as a fallback.
+5. **Disconnect** sets `revoked_at`, which removes the installation from every
+listing without deleting history.
+
+GitHub App settings:
+
+- Permissions: **Repository contents — read-only** (nothing else).
+- Setup URL: `https://<your-host>/api/integrations/github/callback`.
+- Webhook URL: `https://<backend-host>/v1/integrations/github/webhook`.
+
+Environment variables (frontend and backend):
+
+- `GITHUB_APP_ID`
+- `GITHUB_APP_SLUG` (frontend needs it to build the install URL)
+- `GITHUB_PRIVATE_KEY` (PEM; `\n` escapes are accepted)
+- `GITHUB_WEBHOOK_SECRET`
+- `GITHUB_STATE_SECRET` (frontend; signs the installation `state`)
+
+Without the App credentials, every endpoint answers 503 and the UI says so; no
+installation is simulated. The branch/commit listing is covered by
+`backend/tests/test_github_installations.py` with a fake HTTP transport, not by
+a live GitHub account.
+
+## 7. Known blockers in a checkout without a database
 
 The following cannot be demonstrated and are not faked anywhere in the UI:
 

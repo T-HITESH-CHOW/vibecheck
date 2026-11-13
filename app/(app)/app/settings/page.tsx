@@ -1,4 +1,5 @@
 import { PageHeader, SetupNotice } from "@/components/app/ui";
+import { GitHubConnection } from "@/components/app/GitHubConnection";
 import { InviteMemberForm } from "@/components/app/InviteMemberForm";
 import {
   removeMemberAction,
@@ -27,7 +28,12 @@ type Invitation = {
 
 const ROLES = ["owner", "admin", "analyst", "developer", "viewer"] as const;
 
-export default async function SettingsPage() {
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ github?: string }>;
+}) {
+  const { github } = await searchParams;
   const { supabase, workspace, role, user, memberships } = await requireSession();
   if (!workspace) return null;
 
@@ -183,6 +189,17 @@ export default async function SettingsPage() {
             Switch
           </button>
         </form>
+      </section>
+
+      <section className="mb-7">
+        <h2 className="mono mb-3 text-ash">GitHub</h2>
+        <div className="panel p-5">
+          <GitHubConnection
+            workspaceId={workspace.id}
+            canManage={isManager}
+            notice={github}
+          />
+        </div>
       </section>
 
       <section>

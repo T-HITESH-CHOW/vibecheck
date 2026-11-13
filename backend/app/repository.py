@@ -160,6 +160,41 @@ class ScanRepository:
         except Exception:  # noqa: BLE001 - audit must never fail a scan
             pass
 
+    async def list_github_installations(
+        self, workspace_id: str
+    ) -> list[dict[str, Any]]:
+        return await self._db.select(
+            "github_installations",
+            params={
+                "workspace_id": f"eq.{workspace_id}",
+                "revoked_at": "is.null",
+                "select": "*",
+                "order": "created_at.asc",
+            },
+        )
+
+    async def save_github_installation(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Upsert one installation per workspace; reconnecting is idempotent."""
+        rows = await self._db.insert(
+            "github_installations",
+            values,
+            prefer="resolution=merge-duplicates,return=representation",
+            on_conflict="workspace_id,installation_id",
+        )
+        return (rows or [{}])[0]
+
+    async def revoke_github_installation(
+        self, workspace_id: str, installation_id: int
+    ) -> None:
+        await self._db.update(
+            "github_installations",
+            {"revoked_at": utcnow()},
+            params={
+                "workspace_id": f"eq.{workspace_id}",
+                "installation_id": f"eq.{installation_id}",
+            },
+        )
+
     async def count_findings(self, scan_id: str) -> int:
         rows = await self._db.select(
             "findings",

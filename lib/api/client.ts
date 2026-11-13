@@ -12,6 +12,31 @@ import type { SupabaseClient } from "@supabase/supabase-js";
  * - Never touches the service-role key: this module is browser-safe.
  */
 
+export type GitHubInstallation = {
+  installation_id: number;
+  account_login: string | null;
+  repository_selection: string | null;
+  created_at?: string;
+};
+
+export type GitHubRepository = {
+  owner: string;
+  name: string;
+  full_name: string;
+  private: boolean;
+  default_branch: string | null;
+  installation_id: number;
+};
+
+export type GitHubBranch = { name: string; sha: string; protected: boolean };
+
+export type GitHubCommit = {
+  sha: string;
+  message: string;
+  author: string;
+  date: string;
+};
+
 export type ApiErrorKind =
   | "not_configured"
   | "network"
@@ -552,6 +577,65 @@ export function createApiClient(supabase: SupabaseClient) {
             ref: ref?.trim() ? ref.trim() : undefined,
           }),
         },
+      );
+    },
+
+    async listGitHubInstallations(workspaceId: string) {
+      return authed<{ installations: GitHubInstallation[] }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/integrations/github/installations`,
+      );
+    },
+
+    async connectGitHubInstallation(workspaceId: string, installationId: number) {
+      return authed<{ installation: GitHubInstallation }>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/integrations/github/installations`,
+        { body: JSON.stringify({ installation_id: installationId }) },
+      );
+    },
+
+    async disconnectGitHubInstallation(workspaceId: string, installationId: number) {
+      return authed<{ installation_id: number; revoked: boolean }>(
+        "DELETE",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/integrations/github/installations/${installationId}`,
+      );
+    },
+
+    async listGitHubRepositories(workspaceId: string) {
+      return authed<{
+        configured: boolean;
+        installations: GitHubInstallation[];
+        repositories: GitHubRepository[];
+        problems: Array<{ installation_id: number; detail: string }>;
+      }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/integrations/github/repositories`,
+      );
+    },
+
+    async listGitHubBranches(workspaceId: string, owner: string, repo: string) {
+      return authed<{ owner: string; repo: string; branches: GitHubBranch[] }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/integrations/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/branches`,
+      );
+    },
+
+    async listGitHubCommits(
+      workspaceId: string,
+      owner: string,
+      repo: string,
+      ref?: string,
+    ) {
+      const query = ref ? `?ref=${encodeURIComponent(ref)}` : "";
+      return authed<{
+        owner: string;
+        repo: string;
+        ref: string | null;
+        commits: GitHubCommit[];
+      }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/integrations/github/repositories/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits${query}`,
       );
     },
 
