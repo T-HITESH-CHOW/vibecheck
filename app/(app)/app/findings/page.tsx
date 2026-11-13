@@ -64,6 +64,14 @@ export default async function FindingsPage({
   const { data, error, count } = await query;
   const findings = (data ?? []) as unknown as FindingRow[];
 
+  const { data: projectData } = await supabase
+    .from("projects")
+    .select("id, name")
+    .eq("workspace_id", workspace.id)
+    .order("name", { ascending: true });
+
+  const projects = (projectData ?? []) as unknown as Array<{ id: string; name: string }>;
+
   const buildHref = (nextSeverity: string) => {
     const params = new URLSearchParams();
     if (nextSeverity) params.set("severity", nextSeverity);
@@ -112,6 +120,38 @@ export default async function FindingsPage({
           </Link>
         ))}
       </nav>
+
+      <form
+        action="/app/findings"
+        method="get"
+        className="mb-5 flex flex-wrap items-end gap-2"
+      >
+        {severity ? <input type="hidden" name="severity" value={severity} /> : null}
+        {status ? <input type="hidden" name="status" value={status} /> : null}
+        <label className="block">
+          <span className="mono-sm text-ash">Project</span>
+          <select
+            name="projectId"
+            defaultValue={projectId ?? ""}
+            className="mt-1 block h-9 min-w-[200px] border border-hairline bg-void px-2 font-mono text-[11.5px] text-fog"
+          >
+            <option value="">All projects</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="submit" className="btn btn-outline h-9 px-3">
+          Filter
+        </button>
+        {projectId ? (
+          <Link href={buildHref(severity ?? "")} className="mono-sm text-ash hover:text-fog">
+            Clear project
+          </Link>
+        ) : null}
+      </form>
 
       {error ? (
         <SetupNotice detail={error.message} />

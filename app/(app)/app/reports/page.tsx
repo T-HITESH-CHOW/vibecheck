@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ReportBuilder } from "@/components/app/ReportBuilder";
 import { EmptyState, PageHeader, Pill, SetupNotice } from "@/components/app/ui";
 import { requireSession } from "@/lib/data/context";
 
@@ -28,6 +29,31 @@ export default async function ReportsPage() {
 
   const reports = (data ?? []) as unknown as Report[];
 
+  const { data: scanData } = await supabase
+    .from("scans")
+    .select("id, project_id, status, created_at, findings_total, projects(name)")
+    .eq("workspace_id", workspace.id)
+    .order("created_at", { ascending: false })
+    .limit(50);
+
+  const scanOptions = (
+    (scanData ?? []) as unknown as Array<{
+      id: string;
+      project_id: string;
+      status: string;
+      created_at: string;
+      findings_total: number | null;
+      projects: { name: string } | { name: string }[] | null;
+    }>
+  ).map((scan) => ({
+    id: scan.id,
+    project_id: scan.project_id,
+    project_name: (Array.isArray(scan.projects) ? scan.projects[0] : scan.projects)?.name ?? "Project",
+    status: scan.status,
+    created_at: scan.created_at,
+    findings_total: scan.findings_total,
+  }));
+
   return (
     <div className="max-w-4xl">
       <PageHeader
@@ -35,11 +61,22 @@ export default async function ReportsPage() {
         title="Stored assessments"
         description="Three report types are produced from the same assessment data: an executive report for stakeholders, a client security report and a technical assessment. Every version is reproducible from persisted evidence, and an executive report never includes raw evidence snippets."
         actions={
-          <Link href="/app/scans" className="btn btn-outline h-9 px-3">
-            Assessment history
-          </Link>
+          <>
+            <Link href="/app/scans/new" className="btn btn-primary h-9 px-3">
+              Start assessment
+            </Link>
+            <Link href="/app/scans" className="btn btn-outline h-9 px-3">
+              Assessment history
+            </Link>
+          </>
         }
       />
+
+      {scanOptions.length > 0 ? (
+        <div className="mb-6">
+          <ReportBuilder scans={scanOptions} />
+        </div>
+      ) : null}
 
       {error ? (
         <SetupNotice detail={error.message} />

@@ -129,15 +129,90 @@ export default async function DashboardPage() {
         description="Everything below is read from your workspace with row-level security. Empty states mean nothing has been stored yet — not zero risk."
         actions={
           <>
-            <Link href="/app/projects/new" className="btn btn-primary h-9 px-3">
-              New project
+            <Link href="/app/scans/new" className="btn btn-primary h-9 px-3">
+              Start assessment
             </Link>
-            <Link href="/app/reports" className="btn btn-outline h-9 px-3">
-              Reports
+            <Link href="/app/projects/new" className="btn btn-outline h-9 px-3">
+              New project
             </Link>
           </>
         }
       />
+
+      <section className="mb-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Link
+          href="/app/workspaces"
+          className="panel group flex flex-col gap-1 p-4 transition-colors hover:border-lavender/40"
+        >
+          <span className="mono-sm text-ash">Step 1</span>
+          <span className="text-[13.5px] text-fog group-hover:text-lavender">
+            Create or switch a workspace
+          </span>
+          <span className="font-mono text-[10px] text-ash">
+            Workspaces hold projects, assessments and reports.
+          </span>
+        </Link>
+        <Link
+          href="/app/projects/new"
+          className="panel group flex flex-col gap-1 p-4 transition-colors hover:border-lavender/40"
+        >
+          <span className="mono-sm text-ash">Step 2</span>
+          <span className="text-[13.5px] text-fog group-hover:text-lavender">
+            Create a project
+          </span>
+          <span className="font-mono text-[10px] text-ash">
+            Name, type, optional website and repository URL.
+          </span>
+        </Link>
+        <Link
+          href="/app/scans/new"
+          className="panel group flex flex-col gap-1 p-4 transition-colors hover:border-lavender/40"
+        >
+          <span className="mono-sm text-ash">Step 3</span>
+          <span className="text-[13.5px] text-fog group-hover:text-lavender">
+            Start an assessment
+          </span>
+          <span className="font-mono text-[10px] text-ash">
+            Website URL, ZIP archive or GitHub repository.
+          </span>
+        </Link>
+        <Link
+          href="/app/github"
+          className="panel group flex flex-col gap-1 p-4 transition-colors hover:border-lavender/40"
+        >
+          <span className="mono-sm text-ash">Connect</span>
+          <span className="text-[13.5px] text-fog group-hover:text-lavender">
+            GitHub repositories
+          </span>
+          <span className="font-mono text-[10px] text-ash">
+            Install the App, then import a repository or push events.
+          </span>
+        </Link>
+        <Link
+          href="/app/omniroute"
+          className="panel group flex flex-col gap-1 p-4 transition-colors hover:border-lavender/40"
+        >
+          <span className="mono-sm text-ash">Orchestrate</span>
+          <span className="text-[13.5px] text-fog group-hover:text-lavender">
+            Build and execute a plan
+          </span>
+          <span className="font-mono text-[10px] text-ash">
+            OmniRoute tool registry, executions and receipts.
+          </span>
+        </Link>
+        <Link
+          href="/app/reports"
+          className="panel group flex flex-col gap-1 p-4 transition-colors hover:border-lavender/40"
+        >
+          <span className="mono-sm text-ash">Deliver</span>
+          <span className="text-[13.5px] text-fog group-hover:text-lavender">
+            Generate a report
+          </span>
+          <span className="font-mono text-[10px] text-ash">
+            Executive, client or technical output as PDF, HTML or JSON.
+          </span>
+        </Link>
+      </section>
 
       <section className="mb-7 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Projects" value={projects.total} />
