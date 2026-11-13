@@ -1,4 +1,5 @@
 import { AppShell } from "@/components/app/AppShell";
+import { CreateWorkspaceForm } from "@/components/app/CreateWorkspaceForm";
 import { requireSession } from "@/lib/data/context";
 
 export const dynamic = "force-dynamic";
@@ -32,23 +33,25 @@ export default async function AppLayout({
   );
 }
 
+/**
+ * First-run state. The form is rendered here, not behind a link: with no
+ * membership every console route is replaced by this panel, so linking to
+ * /app/workspaces would land the visitor in the same panel again.
+ */
 function NoWorkspace() {
-  // Rendered inside the shell so navigation still works.
   return (
-    <div className="panel p-7">
+    <div className="panel max-w-2xl p-7">
       <p className="eyebrow-plain mb-2">Step 1 of 3</p>
       <h1 className="display-sub text-fog">Create your first workspace</h1>
       <p className="body-copy mt-2 max-w-xl text-[13.5px]">
         A workspace owns projects, assessments, findings and reports. Personal
         workspaces are for your own code; agency workspaces are for client
-        engagements with separate membership.
+        engagements with separate membership. Creating one also makes you its
+        owner.
       </p>
-      <a
-        href="/app/workspaces"
-        className="btn btn-primary mt-5 inline-flex w-auto"
-      >
-        Choose a workspace type
-      </a>
+      <div className="mt-6 border-t border-hairline pt-6">
+        <CreateWorkspaceForm />
+      </div>
     </div>
   );
 }
