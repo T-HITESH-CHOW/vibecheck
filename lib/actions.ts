@@ -22,7 +22,13 @@ const slugify = (value: string) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 48) || "workspace";
 
-export type ActionResult = { ok: boolean; message?: string };
+export type ActionResult = {
+  ok: boolean;
+  message?: string;
+  /** Set by createProjectAction so the client can continue to the source step. */
+  projectId?: string;
+  workspaceId?: string;
+};
 
 /* ------------------------------------------------------------------ auth */
 
@@ -39,6 +45,7 @@ export async function signOutAction() {
 const workspaceSchema = z.object({
   name: z.string().trim().min(2).max(80),
   kind: z.enum(["personal", "agency"]),
+  description: z.string().trim().max(500).optional().default(""),
 });
 
 export async function createWorkspaceAction(
@@ -48,6 +55,7 @@ export async function createWorkspaceAction(
   const parsed = workspaceSchema.safeParse({
     name: formData.get("name"),
     kind: formData.get("kind") ?? "personal",
+    description: formData.get("description") ?? "",
   });
   if (!parsed.success) {
     return { ok: false, message: "Give the workspace a name (2–80 characters)." };
@@ -72,7 +80,7 @@ export async function createWorkspaceAction(
       maxAge: 60 * 60 * 24 * 365,
     });
     revalidatePath("/app", "layout");
-    return { ok: true };
+    redirect("/app/projects");
   }
 
   // create_workspace() inserts the workspace and the owner membership in one
@@ -82,6 +90,7 @@ export async function createWorkspaceAction(
     p_name: parsed.data.name,
     p_kind: parsed.data.kind,
     p_slug: slugify(parsed.data.name),
+    p_description: parsed.data.description || null,
   });
 
   if (error) {
@@ -107,7 +116,8 @@ export async function createWorkspaceAction(
   });
 
   revalidatePath("/app", "layout");
-  return { ok: true };
+  // Land on projects so the next step (New project) is the first thing offered.
+  redirect("/app/projects");
 }
 
 export async function switchWorkspaceAction(formData: FormData): Promise<void> {
@@ -133,6 +143,7 @@ export async function switchWorkspaceAction(formData: FormData): Promise<void> {
 /* -------------------------------------------------------------- projects */
 
 const projectSchema = z.object({
+  workspace_id: z.string().uuid().optional(),
   name: z.string().trim().min(2).max(120),
   description: z.string().trim().max(2000).optional().default(""),
   project_type: z
@@ -153,6 +164,7 @@ export async function createProjectAction(
   formData: FormData,
 ): Promise<ActionResult> {
   const parsed = projectSchema.safeParse({
+    workspace_id: (formData.get("workspace_id") as string) || undefined,
     name: formData.get("name"),
     description: formData.get("description") ?? "",
     project_type: formData.get("project_type") ?? "web_app",
@@ -167,30 +179,59 @@ export async function createProjectAction(
     };
   }
 
-  const { supabase, workspace, role } = await requireSession();
+  const { supabase, workspace, role, memberships, user } = await requireSession();
   if (!workspace) return { ok: false, message: "Create a workspace first." };
-  if (!can(role, "developer")) {
+
+  // A project can be created into any workspace the caller belongs to, not just
+  // the one currently active. Membership is checked against the session, so a
+  // forged id cannot place a project in someone else's workspace.
+  const target = parsed.data.workspace_id
+    ? memberships.find((m) => m.workspace.id === parsed.data.workspace_id)
+    : null;
+  const targetWorkspace = target?.workspace ?? workspace;
+  const targetRole = target?.role ?? role;
+
+  if (!can(targetRole, "developer")) {
     return { ok: false, message: "Viewers cannot create projects." };
   }
 
   const { data, error } = await supabase
     .from("projects")
     .insert({
-      workspace_id: workspace.id,
+      workspace_id: targetWorkspace.id,
       name: parsed.data.name,
       description: parsed.data.description || null,
       project_type: parsed.data.project_type,
       website_url: parsed.data.website_url || null,
       repository_url: parsed.data.repository_url || null,
-      created_by: (await requireSession()).user.id,
+      created_by: user.id,
     })
     .select("id")
     .single();
 
   if (error) return { ok: false, message: error.message };
 
+  // Make the workspace that owns the new project the active one, so the source
+  // forms and the rest of the console stay in the same context.
+  if (targetWorkspace.id !== workspace.id) {
+    const store = await cookies();
+    store.set(WORKSPACE_COOKIE, targetWorkspace.id, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 365,
+    });
+  }
+
   revalidatePath("/app/projects");
-  redirect(`/app/projects/${(data as { id: string }).id}`);
+  revalidatePath("/app", "layout");
+
+  return {
+    ok: true,
+    projectId: (data as { id: string }).id,
+    workspaceId: targetWorkspace.id,
+  };
 }
 
 export async function deleteProjectAction(formData: FormData): Promise<void> {

@@ -126,6 +126,7 @@ export function AppShell({
                 Active workspace
               </label>
               <select
+                key={activeWorkspaceId ?? "none"}
                 id="workspace_id"
                 name="workspace_id"
                 defaultValue={activeWorkspaceId ?? undefined}
@@ -146,10 +147,15 @@ export function AppShell({
               </button>
             </form>
           ) : (
-            <p className="mono-sm px-1 py-1.5 text-ash">No workspace yet</p>
+            <Link
+              href="/app"
+              className="mono-sm block px-1 py-1.5 text-lavender hover:text-fog"
+            >
+              No workspace yet — create one
+            </Link>
           )}
           <p className="mono-sm mt-2 px-1 text-ash">
-            {role ? `Role · ${role}` : "Not a member"}
+            {role ? `Role · ${role}` : "No workspace membership yet"}
           </p>
         </div>
 

@@ -35,10 +35,13 @@ type ScanRow = {
 
 export default async function ProjectDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ projectId: string }>;
+  searchParams: Promise<{ setup?: string }>;
 }) {
   const { projectId } = await params;
+  const { setup } = await searchParams;
   const { supabase, workspace, role } = await requireSession();
   if (!workspace) return null;
 
@@ -93,6 +96,16 @@ export default async function ProjectDetailPage({
           </>
         }
       />
+
+      {setup === "1" ? (
+        <div className="mb-5 border border-lavender/30 bg-violet/10 px-4 py-3">
+          <p className="mono-sm text-lavender">Project created</p>
+          <p className="body-copy mt-1 text-[13px]">
+            Add the source you want assessed below — a ZIP archive, a single URL or
+            a GitHub repository. No run exists until you submit one.
+          </p>
+        </div>
+      ) : null}
 
       <nav
         aria-label="Project sections"
