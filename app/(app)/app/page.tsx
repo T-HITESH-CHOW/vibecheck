@@ -139,6 +139,30 @@ export default async function DashboardPage() {
         }
       />
 
+      <section className="mb-5 panel p-4">
+        <p className="mono-sm mb-2 text-ash">Quick actions</p>
+        <div className="flex flex-wrap gap-2">
+          {[
+            { href: "/app/workspaces", label: "New workspace" },
+            { href: "/app/projects/new", label: "New project" },
+            { href: "/app/scans/new", label: "Start assessment" },
+            { href: "/app/scans/new", label: "Upload ZIP" },
+            { href: "/app/github", label: "Connect GitHub" },
+            { href: "/app/omniroute", label: "Initialize OmniRoute" },
+            { href: "/app/findings", label: "View findings" },
+            { href: "/app/autofix", label: "Open AutoFix" },
+          ].map((action) => (
+            <Link
+              key={action.label}
+              href={action.href}
+              className="btn btn-outline h-8 px-2.5 text-[12px]"
+            >
+              {action.label}
+            </Link>
+          ))}
+        </div>
+      </section>
+
       <section className="mb-7 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Link
           href="/app/workspaces"

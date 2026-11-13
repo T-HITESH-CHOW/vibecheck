@@ -62,6 +62,7 @@ const NAV_GROUPS = [
       { href: "/app/github", label: "GitHub", icon: Github },
       { href: "/app/omniroute", label: "OmniRoute", icon: Activity },
       { href: "/app/ai-intelligence", label: "AI intelligence", icon: BrainCircuit },
+      { href: "/app/reasoning", label: "AI security reasoning", icon: BrainCircuit },
       { href: "/app/graph", label: "Security graph", icon: Network },
       { href: "/app/application-map", label: "Application map", icon: Network },
       { href: "/app/remediation", label: "Remediation", icon: Wrench },
