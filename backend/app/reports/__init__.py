@@ -120,12 +120,76 @@ class ReportDocument:
                 for finding in self.sorted_findings()
             ],
             "observations": self.observations,
+            "business": self.business(),
             "limitations": self.coverage_limitations(),
             "honesty": (
                 "Static and header observations describe patterns and configuration. "
                 "They do not prove exploitability, and checks that did not run are "
                 "listed as limitations rather than treated as clean."
             ),
+        }
+
+    def status_counts(self) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for finding in self.findings:
+            status = str(finding.get("status") or "open").lower()
+            counts[status] = counts.get(status, 0) + 1
+        return counts
+
+    def business(self) -> dict[str, Any]:
+        """Stakeholder framing computed only from stored findings.
+
+        These are interpretations of what was stored, not new claims: the impact
+        sentence is chosen by the highest stored severity, the strengths by which
+        severity bands are empty, and the priorities are the stored findings in
+        severity order with their stored remediation text.
+        """
+        summary = self.summary()
+        counts = summary["by_severity"]
+        highest = summary["highest"]
+
+        impact = {
+            "critical": "Critical exposure: a weakness that could expose customer data or take the service offline was recorded.",
+            "high": "High exposure: a weakness that could be used to reach customer data or disrupt the service was recorded.",
+            "medium": "Moderate exposure: weaknesses that weaken defences or make a follow-on attack easier were recorded.",
+            "low": "Low exposure: weaknesses with limited direct business impact were recorded.",
+            "info": "Only informational observations were stored for this run.",
+            "none": "No finding was stored for this run. That is not evidence that the target is secure.",
+        }[highest if highest in ("critical", "high", "medium", "low", "info") else "none"]
+
+        strengths = [
+            f"No {level} severity finding was recorded in this assessment."
+            for level in ("critical", "high")
+            if counts.get(level, 0) == 0
+        ]
+        if not strengths:
+            strengths.append(
+                "Every severity band has at least one finding, so this run offers no strength to report."
+            )
+
+        priorities = [
+            {
+                "severity": finding.get("severity"),
+                "title": finding.get("title"),
+                "action": finding.get("remediation"),
+            }
+            for finding in self.sorted_findings()[:5]
+        ]
+
+        statuses = self.status_counts()
+        resolved_states = ("fixed", "verified", "false_positive", "accepted_risk")
+        resolved = sum(value for key, value in statuses.items() if key in resolved_states)
+
+        return {
+            "impact": impact,
+            "strengths": strengths,
+            "priorities": priorities,
+            "progress": {
+                "resolved": resolved,
+                "open": max(len(self.findings) - resolved, 0),
+                "by_status": statuses,
+            },
+            "limitations": self.coverage_limitations(),
         }
 
     def sorted_findings(self) -> list[dict[str, Any]]:
@@ -147,8 +211,8 @@ def build_report(
     observations: list[dict[str, Any]] | None = None,
     version: int = 1,
 ) -> ReportDocument:
-    if report_type not in ("client", "technical"):
-        raise ValueError("report_type must be client or technical")
+    if report_type not in ("client", "technical", "executive"):
+        raise ValueError("report_type must be client, technical or executive")
     return ReportDocument(
         report_type=report_type,
         workspace=workspace or {},
@@ -178,9 +242,15 @@ def render_html(document: ReportDocument) -> str:
         if location and finding.get("line_start"):
             location = f"{location}:{finding['line_start']}"
         evidence = finding.get("evidence") or []
-        evidence_html = "".join(
-            f"<pre>{_e(item.get('snippet'))}</pre>" for item in evidence[:3] if item.get("snippet")
-        )
+        # The executive report is for stakeholders: findings and recommendations,
+        # never raw snippets.
+        evidence_html = ""
+        if document.report_type != "executive":
+            evidence_html = "".join(
+                f"<pre>{_e(item.get('snippet'))}</pre>"
+                for item in evidence[:3]
+                if item.get("snippet")
+            )
         rows.append(
             f"""
             <article class="finding sev-{_e(finding['severity'])}">
@@ -202,6 +272,32 @@ def render_html(document: ReportDocument) -> str:
         for item in data["observations"]
     )
     limitations = "".join(f"<li>{_e(item)}</li>" for item in data["limitations"])
+
+    findings_heading = "Findings"
+    executive_html = ""
+    if document.report_type == "executive":
+        business = data["business"]
+        findings_heading = "Top risks"
+        priorities = "".join(
+            f"<li><strong>{_e(SEVERITY_LABEL.get(item.get('severity'), item.get('severity')))}</strong> — {_e(item.get('title'))}"
+            f"<p>{_e(item.get('action'))}</p></li>"
+            for item in business["priorities"]
+        ) or "<li>No finding was stored, so no priority can be named.</li>"
+        strengths = "".join(f"<li>{_e(item)}</li>" for item in business["strengths"])
+        progress = business["progress"]
+        executive_html = f"""
+  <h2>Business impact</h2>
+  <p>{_e(business['impact'])}</p>
+
+  <h2>Priority recommendations</h2>
+  <ul>{priorities}</ul>
+
+  <h2>Security strengths</h2>
+  <ul>{strengths}</ul>
+
+  <h2>Remediation progress</h2>
+  <p>{progress['resolved']} of {progress['resolved'] + progress['open']} recorded findings are resolved or verified; {progress['open']} remain open.</p>
+"""
 
     return f"""<!doctype html>
 <html lang="en">
@@ -240,7 +336,9 @@ def render_html(document: ReportDocument) -> str:
     </table>
   </div>
 
-  <h2>Findings</h2>
+  {executive_html}
+
+  <h2>{findings_heading}</h2>
   {''.join(rows) or '<p>No findings were stored for this scan.</p>'}
 
   <h2>Observations</h2>
@@ -276,6 +374,20 @@ def render_pdf(document: ReportDocument) -> bytes:
         f"Findings: {data['summary']['total']}  Highest: {data['summary']['highest']}",
         "",
     ]
+    if document.report_type == "executive":
+        business = data["business"]
+        progress = business["progress"]
+        lines.extend(_wrap(f"Business impact: {business['impact']}", 92))
+        lines.append("")
+        lines.append("Priority recommendations")
+        for item in business["priorities"]:
+            priority = f"[{str(item.get('severity')).upper()}] {item.get('title')}"
+            lines.extend(_wrap(priority, 92)[:2])
+        lines.append("")
+        lines.append(
+            f"Remediation progress: {progress['resolved']} resolved or verified, {progress['open']} open"
+        )
+        lines.append("")
     for finding in data["findings"]:
         lines.append(f"[{str(finding['severity']).upper()}] {finding['title']}")
         if finding.get("file_path"):

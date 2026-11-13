@@ -695,8 +695,8 @@ class ScanService:
         version: int = 1,
     ) -> dict[str, Any]:
         """Store report metadata; rendering happens on download from stored rows."""
-        if report_type not in ("client", "technical"):
-            raise HTTPException(422, "Report type must be client or technical.")
+        if report_type not in ("client", "technical", "executive"):
+            raise HTTPException(422, "Report type must be client, technical or executive.")
 
         scan = await self._repo.get_scan(scan_id)
         if not scan:

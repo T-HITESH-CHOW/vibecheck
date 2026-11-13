@@ -68,7 +68,7 @@ class BenchmarkCreate(BaseModel):
 
 
 class ReportCreate(BaseModel):
-    report_type: Literal["client", "technical"] = "technical"
+    report_type: Literal["client", "technical", "executive"] = "technical"
     version: int = Field(default=1, ge=1, le=99)
 
 
@@ -464,7 +464,7 @@ async def analyse_scan(
 @app.get("/v1/scans/{scan_id}/report")
 async def download_report(
     scan_id: str,
-    report_type: Literal["client", "technical"] = Query("technical"),
+    report_type: Literal["client", "technical", "executive"] = Query("technical"),
     output: Literal["json", "html", "pdf"] = Query("json"),
     version: int = Query(1, ge=1, le=99),
     principal: Principal = Depends(get_current_user),

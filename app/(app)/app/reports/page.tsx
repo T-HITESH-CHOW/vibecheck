@@ -33,7 +33,7 @@ export default async function ReportsPage() {
       <PageHeader
         eyebrow="Reports"
         title="Stored assessments"
-        description="Two report types are produced from the same assessment data: a client security report and a technical assessment. Every version is reproducible from persisted evidence."
+        description="Three report types are produced from the same assessment data: an executive report for stakeholders, a client security report and a technical assessment. Every version is reproducible from persisted evidence, and an executive report never includes raw evidence snippets."
         actions={
           <Link href="/app/scans" className="btn btn-outline h-9 px-3">
             Assessment history

@@ -58,7 +58,7 @@ def make_document(report_type: str = "technical"):
 def test_build_report_rejects_unknown_type():
     with pytest.raises(ValueError):
         build_report(
-            report_type="executive",
+            report_type="guess",
             workspace=WORKSPACE,
             project=PROJECT,
             scan=SCAN,
@@ -81,6 +81,34 @@ def test_report_states_coverage_gaps_and_honesty():
     assert "skipped" in joined
     assert "not evidence" in joined or "no result" in joined
     assert "do not prove exploitability" in data["honesty"]
+
+
+def test_executive_report_has_business_sections():
+    data = json.loads(render_json(make_document("executive")))
+    business = data["business"]
+
+    assert data["report_type"] == "executive"
+    assert business["impact"].startswith("Critical exposure")
+    assert business["priorities"][0]["severity"] == "critical"
+    assert business["priorities"][0]["action"]
+    assert business["progress"]["open"] == 2
+    assert any("high" in item for item in business["strengths"])
+    assert data["limitations"]
+
+
+def test_executive_html_shows_priorities_without_raw_evidence():
+    html = render_html(make_document("executive"))
+
+    assert "Business impact" in html
+    assert "Priority recommendations" in html
+    assert "Remediation progress" in html
+    assert "AWS_ACCESS_KEY_ID" not in html
+
+
+def test_executive_pdf_is_generated():
+    pdf = render_pdf(make_document("executive"))
+    assert pdf.startswith(b"%PDF-")
+    assert b"Priority recommendations" in pdf
 
 
 def test_html_report_escapes_customer_content():

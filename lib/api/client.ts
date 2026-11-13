@@ -194,7 +194,7 @@ export interface ReportRecord {
   workspace_id: string;
   project_id: string;
   scan_id: string | null;
-  report_type: "client" | "technical";
+  report_type: "client" | "technical" | "executive";
   version: number;
   status: string;
   summary: string | null;
@@ -664,7 +664,7 @@ export function createApiClient(supabase: SupabaseClient) {
 
     async createReport(
       scanId: string,
-      reportType: "client" | "technical",
+      reportType: "client" | "technical" | "executive",
       version = 1,
     ) {
       return authed<{ report: ReportRecord }>(
@@ -676,7 +676,11 @@ export function createApiClient(supabase: SupabaseClient) {
 
     async downloadReport(
       scanId: string,
-      options: { reportType?: "client" | "technical"; output?: ReportOutput; version?: number } = {},
+      options: {
+        reportType?: "client" | "technical" | "executive";
+        output?: ReportOutput;
+        version?: number;
+      } = {},
     ) {
       const params = new URLSearchParams({
         report_type: options.reportType ?? "technical",

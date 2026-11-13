@@ -11,7 +11,7 @@ import {
 } from "@/lib/api/client";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
-type ReportType = "client" | "technical";
+type ReportType = "client" | "technical" | "executive";
 
 const OUTPUTS: Array<{ output: ReportOutput; label: string; type: string }> = [
   { output: "json", label: "JSON", type: "application/json" },
@@ -99,6 +99,7 @@ export function ReportActions({ scanId }: { scanId: string }) {
               className="mt-1 block h-9 border border-hairline bg-void px-2 font-mono text-[11.5px] text-fog outline-none focus:border-violet-bright/60"
             >
               <option value="technical">Technical assessment</option>
+              <option value="executive">Executive security report</option>
               <option value="client">Client security report</option>
             </select>
           </label>
