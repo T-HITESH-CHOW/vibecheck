@@ -10,6 +10,7 @@ import {
   Td,
   Th,
 } from "@/components/app/ui";
+import { FixNowButton } from "@/components/app/FixNowButton";
 import { requireSession } from "@/lib/data/context";
 
 export const metadata = { title: "Findings" };
@@ -179,6 +180,7 @@ export default async function FindingsPage({
                 <Th>State</Th>
                 <Th>Scanner</Th>
                 <Th>Location</Th>
+                <Th>AutoFix</Th>
                 <Th />
               </>
             }
@@ -218,6 +220,14 @@ export default async function FindingsPage({
                         ? `${finding.file_path}${finding.line_start ? `:${finding.line_start}` : ""}`
                         : "—"}
                     </span>
+                  </Td>
+                  <Td>
+                    <FixNowButton
+                      findingId={finding.id}
+                      compact
+                      eligible={Boolean(finding.file_path)}
+                      reason="This finding has no source location, so there is no code to patch. Review its evidence instead."
+                    />
                   </Td>
                   <Td className="text-right">
                     <Link

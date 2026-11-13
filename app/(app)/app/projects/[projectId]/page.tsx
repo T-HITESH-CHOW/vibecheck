@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { FrameworkPanel } from "@/components/omniroute/FrameworkPanel";
 import { AssessmentSourceForm } from "@/components/app/AssessmentSourceForm";
 import { DeleteProjectButton } from "@/components/app/DeleteProjectButton";
+import { FixNowButton } from "@/components/app/FixNowButton";
 import { GitHubImportForm } from "@/components/app/GitHubImportForm";
 import { UrlAssessmentForm } from "@/components/app/UrlAssessmentForm";
 import {
@@ -61,14 +62,30 @@ export default async function ProjectDetailPage({
 
   const project = data as unknown as Project;
 
-  const { data: scanData } = await supabase
-    .from("scans")
-    .select("id, status, created_at, findings_total")
-    .eq("project_id", project.id)
-    .order("created_at", { ascending: false })
-    .limit(10);
+  const [{ data: scanData }, { data: openFindingData }] = await Promise.all([
+    supabase
+      .from("scans")
+      .select("id, status, created_at, findings_total")
+      .eq("project_id", project.id)
+      .order("created_at", { ascending: false })
+      .limit(10),
+    supabase
+      .from("findings")
+      .select("id, title, severity, status, file_path")
+      .eq("project_id", project.id)
+      .in("status", ["open", "triaged", "under_review", "still_present"])
+      .order("created_at", { ascending: false })
+      .limit(6),
+  ]);
 
   const scans = (scanData ?? []) as unknown as ScanRow[];
+  const openFindings = (openFindingData ?? []) as unknown as Array<{
+    id: string;
+    title: string;
+    severity: string;
+    status: string;
+    file_path: string | null;
+  }>;
 
   return (
     <div>
@@ -93,6 +110,18 @@ export default async function ProjectDetailPage({
             <Link href="/app/reports" className="btn btn-outline h-9 px-3">
               Reports
             </Link>
+            <Link
+              href={`/app/graph?projectId=${project.id}`}
+              className="btn btn-outline h-9 px-3"
+            >
+              Security graph
+            </Link>
+            <Link
+              href={`/app/projects/${project.id}/ai`}
+              className="btn btn-outline h-9 px-3"
+            >
+              AI overview
+            </Link>
           </>
         }
       />
@@ -113,6 +142,7 @@ export default async function ProjectDetailPage({
       >
         {[
           { href: "#assess", label: "Assess" },
+          { href: "#findings", label: "Findings" },
           { href: "#history", label: "History" },
           { href: "#target", label: "Target" },
           { href: "/app/github", label: "GitHub" },
@@ -175,6 +205,49 @@ export default async function ProjectDetailPage({
               </p>
             </div>
           )}
+
+          <section id="findings" className="scroll-mt-24">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="mono text-ash">Open findings</h2>
+              <Link
+                href={`/app/findings?projectId=${project.id}`}
+                className="mono-sm text-lavender hover:text-fog"
+              >
+                All findings
+              </Link>
+            </div>
+            {openFindings.length === 0 ? (
+              <EmptyState
+                title="No open finding is stored for this project"
+                body="Findings appear here after an assessment stores them. An empty list is not a clean bill of health — run an assessment to produce evidence."
+              />
+            ) : (
+              <ul className="panel divide-y divide-hairline">
+                {openFindings.map((row) => (
+                  <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                    <div className="min-w-0">
+                      <Link
+                        href={`/app/findings/${row.id}`}
+                        className="text-[13px] text-fog hover:text-lavender"
+                      >
+                        {row.title}
+                      </Link>
+                      <p className="mt-0.5 font-mono text-[10px] text-ash">
+                        {row.severity} · {row.status.replace(/_/g, " ")}
+                        {row.file_path ? ` · ${row.file_path}` : " · no source location"}
+                      </p>
+                    </div>
+                    <FixNowButton
+                      findingId={row.id}
+                      compact
+                      eligible={Boolean(row.file_path)}
+                      reason="No stored source location, so there is no file to patch."
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
 
           <section id="history" className="scroll-mt-24">
             <h2 className="mono mb-3 text-ash">Assessment history</h2>

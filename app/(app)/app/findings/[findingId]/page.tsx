@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { FixNowButton } from "@/components/app/FixNowButton";
+import { RunReasoningButton } from "@/components/app/RunReasoningButton";
 import { PageHeader, Pill, SetupNotice, SeverityDot } from "@/components/app/ui";
 import { requestVerificationAction } from "@/lib/actions";
 import { requireSession } from "@/lib/data/context";
@@ -72,8 +74,12 @@ export default async function FindingDetailPage({
   const finding = data as unknown as Finding;
   const project = Array.isArray(finding.projects) ? finding.projects[0] : finding.projects;
 
-  const [{ data: evidenceData }, { data: verificationData }, { data: sourceData }] =
-    await Promise.all([
+  const [
+    { data: evidenceData },
+    { data: verificationData },
+    { data: sourceData },
+    { data: reasoningData },
+  ] = await Promise.all([
       supabase
         .from("finding_evidence")
         .select("id, kind, file_path, line_start, snippet, created_at")
@@ -91,11 +97,33 @@ export default async function FindingDetailPage({
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
+      supabase
+        .from("ai_reasoning_sessions")
+        .select("created_at, status, model, labels, answer")
+        .eq("finding_id", finding.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
     ]);
 
   const evidence = (evidenceData ?? []) as unknown as Evidence[];
   const verifications = (verificationData ?? []) as unknown as Verification[];
   const source = sourceData as { id: string; label: string | null } | null;
+  const reasoning = reasoningData as {
+    created_at: string;
+    status: string;
+    model: string | null;
+    labels: string[] | null;
+    answer: {
+      sections?: Record<string, string>;
+      evidence_refs?: string[];
+      unsupported_refs?: string[];
+      limitations?: string[];
+      ai_available?: boolean;
+    } | null;
+  } | null;
+
+  const fixable = Boolean(finding.file_path) && evidence.length > 0 && Boolean(source);
 
   return (
     <div className="max-w-4xl">
@@ -104,12 +132,25 @@ export default async function FindingDetailPage({
         title={finding.title}
         description={project?.name ?? "Project"}
         actions={
-          <Link
-            href={`/app/findings?projectId=${finding.project_id}`}
-            className="btn btn-outline h-9 px-3"
-          >
-            Project findings
-          </Link>
+          <>
+            <FixNowButton
+              findingId={finding.id}
+              eligible={fixable}
+              reason={
+                !finding.file_path
+                  ? "No stored source location, so there is no code to patch."
+                  : evidence.length === 0
+                    ? "No scanner evidence is stored, so a patch could not be grounded."
+                    : "No stored source snapshot exists to pin a patch to."
+              }
+            />
+            <Link
+              href={`/app/findings?projectId=${finding.project_id}`}
+              className="btn btn-outline h-9 px-3"
+            >
+              Project findings
+            </Link>
+          </>
         }
       />
 
@@ -175,6 +216,67 @@ export default async function FindingDetailPage({
                 "No remediation guidance stored. It is written only when the analysis produced it."}
             </p>
           </section>
+
+          <section className="panel p-5">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="mono text-ash">AI security reasoning</h2>
+              {reasoning ? (
+                <span className="font-mono text-[9.5px] text-ash">
+                  {reasoning.model ?? "deterministic"} · {new Date(reasoning.created_at).toLocaleString()}
+                </span>
+              ) : null}
+            </div>
+
+            {!reasoning ? (
+              <p className="font-mono text-[11.5px] leading-relaxed text-ash">
+                No analysis is stored for this finding yet. Run it from the panel on the right — the
+                result is saved with its evidence references and limitations.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(reasoning.labels ?? []).map((label) => (
+                    <span
+                      key={label}
+                      className="border border-violet/30 bg-violet/10 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.12em] text-lavender"
+                    >
+                      {label.replace(/_/g, " ")}
+                    </span>
+                  ))}
+                </div>
+                {[
+                  ["Plain language", reasoning.answer?.sections?.plain],
+                  ["Technical", reasoning.answer?.sections?.technical],
+                  ["Root cause", reasoning.answer?.sections?.root_cause],
+                  ["Impact", reasoning.answer?.sections?.impact],
+                  ["Uncertainty", reasoning.answer?.sections?.uncertainty],
+                  ["How to verify", reasoning.answer?.sections?.verification],
+                ].map(([label, value]) =>
+                  value ? (
+                    <div key={label as string}>
+                      <p className="mono-sm text-ash">{label}</p>
+                      <p className="mt-1 font-mono text-[11.5px] leading-relaxed text-muted">{value}</p>
+                    </div>
+                  ) : null,
+                )}
+                <p className="font-mono text-[10px] text-ash">
+                  {reasoning.answer?.evidence_refs?.length ?? 0} evidence reference(s)
+                  {reasoning.answer?.unsupported_refs?.length
+                    ? ` · ${reasoning.answer.unsupported_refs.length} unsupported reference(s) dropped`
+                    : ""}
+                </p>
+                {reasoning.answer?.limitations?.length ? (
+                  <ul className="border-t border-hairline pt-2">
+                    {reasoning.answer.limitations.map((item) => (
+                      <li key={item} className="font-mono text-[10px] leading-relaxed text-ash">
+                        limitation: {item}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </div>
+            )}
+          </section>
         </div>
 
         <aside className="space-y-4">
@@ -207,6 +309,11 @@ export default async function FindingDetailPage({
                 </dd>
               </div>
             </dl>
+          </section>
+
+          <section className="panel p-5">
+            <h2 className="mono mb-2 text-ash">Analysis</h2>
+            <RunReasoningButton findingId={finding.id} />
           </section>
 
           <section className="panel p-5">

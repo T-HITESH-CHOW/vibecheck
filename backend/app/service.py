@@ -572,8 +572,25 @@ class ScanService:
                 "The GitHub App is not configured on this deployment, so no repository can be imported.",
             )
 
+        # Pin the import to an exact commit: a ref can move between the request
+        # and the download, and every later AutoFix analysis must read the same
+        # bytes the scan saw.
+        pinned_ref = ref
+        commit_sha = ""
+        lister = getattr(app, "list_commits", None)
+        if lister is not None:
+            try:
+                commits = await lister(owner, repo, ref, per_page=1)
+                if commits:
+                    commit_sha = str(commits[0].get("sha") or "")
+                    pinned_ref = commit_sha or ref
+            except GitHubError:
+                # A ref that cannot be listed is left as supplied; the download
+                # below is the authoritative read and will surface its own error.
+                commit_sha = ""
+
         try:
-            data = await app.download_zipball(owner, repo, ref)
+            data = await app.download_zipball(owner, repo, pinned_ref)
         except GitHubError as exc:
             raise HTTPException(exc.status_code, exc.message) from exc
 
@@ -591,6 +608,14 @@ class ScanService:
                 "sha256": sha256(data),
                 "size_bytes": len(data),
                 "file_count": info["file_count"],
+                "branch": ref or None,
+                "commit_sha": commit_sha or None,
+                "metadata": {
+                    "owner": owner,
+                    "repo": repo,
+                    "ref": ref,
+                    "commit_sha": commit_sha or None,
+                },
                 "created_by": principal.id,
             }
         )
@@ -620,6 +645,7 @@ class ScanService:
                     "bytes": len(data),
                     "files": info["file_count"],
                     "scan_id": scan["id"],
+                    "commit_sha": commit_sha or None,
                 },
             }
         )

@@ -15,6 +15,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.api_v2 import router as v2_router
+from app.api_v3 import router as v3_router
 from app.config import settings
 from app.db import SupabaseError
 from app.scanners.registry import availability, version_of
@@ -25,6 +26,7 @@ from app.storage import ArchiveError
 app = FastAPI(title="VibeCheck API", version="1.0.0")
 
 app.include_router(v2_router)
+app.include_router(v3_router)
 
 app.add_middleware(
     CORSMiddleware,

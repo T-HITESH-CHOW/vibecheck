@@ -182,6 +182,172 @@ class GitHubApp:
             )
         return commits
 
+    async def get_file(self, owner: str, repo: str, path: str, ref: str) -> dict:
+        """One file at an exact ref. Returns decoded content plus its blob sha."""
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        url = f"{self.api_base}/repos/{owner}/{repo}/contents/{path}"
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                url, headers=self._headers(token), params={"ref": ref}
+            )
+        if response.status_code == 404:
+            raise GitHubError(f"{path} was not found at that revision.", 404)
+        if response.status_code != 200:
+            raise GitHubError(
+                f"GitHub refused the file read ({response.status_code}).", 502
+            )
+        body = response.json() or {}
+        if body.get("type") != "file" or not body.get("content"):
+            raise GitHubError(f"{path} is not a file with readable content.", 422)
+        import base64
+
+        try:
+            decoded = base64.b64decode(body["content"]).decode("utf-8")
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise GitHubError(f"{path} is not valid UTF-8 text.", 422) from exc
+        return {"content": decoded, "sha": body.get("sha"), "size": body.get("size")}
+
+    async def _write(self, method: str, url: str, token: str, **kwargs) -> dict:
+        """Write call with GitHub's failure modes mapped to explicit errors."""
+        async with httpx.AsyncClient(timeout=45) as client:
+            response = await client.request(method, url, headers=self._headers(token), **kwargs)
+        if response.status_code == 403:
+            raise GitHubError(
+                "GitHub refused the request. The App installation is missing repository "
+                "contents or pull request write permission.",
+                403,
+            )
+        if response.status_code == 404:
+            raise GitHubError("The repository or ref was not found for this installation.", 404)
+        if response.status_code == 409:
+            raise GitHubError("GitHub reported a conflicting modification.", 409)
+        if response.status_code == 429:
+            raise GitHubError("GitHub rate limited the request; retry later.", 429)
+        if response.status_code == 422:
+            detail = ""
+            try:
+                detail = str((response.json() or {}).get("message") or "")
+            except ValueError:
+                detail = ""
+            raise GitHubError(f"GitHub rejected the request: {detail or 'unprocessable'}", 422)
+        if response.status_code not in (200, 201):
+            raise GitHubError(
+                f"GitHub refused the write ({response.status_code}).", 502
+            )
+        try:
+            return dict(response.json() or {})
+        except ValueError as exc:
+            raise GitHubError("GitHub returned a non-JSON write response.", 502) from exc
+
+    async def get_repository(self, owner: str, repo: str) -> dict:
+        """Repository metadata, including its default branch."""
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                f"{self.api_base}/repos/{owner}/{repo}", headers=self._headers(token)
+            )
+        if response.status_code == 404:
+            raise GitHubError("That repository was not found.", 404)
+        if response.status_code != 200:
+            raise GitHubError(f"GitHub refused the repository read ({response.status_code}).", 502)
+        body = response.json() or {}
+        return {
+            "default_branch": body.get("default_branch"),
+            "private": bool(body.get("private")),
+            "full_name": body.get("full_name"),
+        }
+
+    async def update_ref(self, owner: str, repo: str, branch: str, sha: str) -> dict:
+        """Point an existing branch at a new commit (used only on the branch just created)."""
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        return await self._write(
+            "PATCH",
+            f"{self.api_base}/repos/{owner}/{repo}/git/refs/heads/{branch}",
+            token,
+            json={"sha": sha, "force": False},
+        )
+
+    async def create_ref(self, owner: str, repo: str, branch: str, sha: str) -> dict:
+        """Create a new branch pointing at the pinned commit. Never force-updates."""
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        return await self._write(
+            "POST",
+            f"{self.api_base}/repos/{owner}/{repo}/git/refs",
+            token,
+            json={"ref": f"refs/heads/{branch}", "sha": sha},
+        )
+
+    async def create_blob(self, owner: str, repo: str, content: str) -> dict:
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        return await self._write(
+            "POST",
+            f"{self.api_base}/repos/{owner}/{repo}/git/blobs",
+            token,
+            json={"content": content, "encoding": "utf-8"},
+        )
+
+    async def create_tree(
+        self, owner: str, repo: str, entries: list[dict], base_tree: str | None = None
+    ) -> dict:
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        payload: dict = {"tree": entries}
+        if base_tree:
+            payload["base_tree"] = base_tree
+        return await self._write(
+            "POST", f"{self.api_base}/repos/{owner}/{repo}/git/trees", token, json=payload
+        )
+
+    async def create_commit(
+        self, owner: str, repo: str, message: str, tree: str, parents: list[str]
+    ) -> dict:
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        return await self._write(
+            "POST",
+            f"{self.api_base}/repos/{owner}/{repo}/git/commits",
+            token,
+            json={"message": message, "tree": tree, "parents": parents},
+        )
+
+    async def get_commit(self, owner: str, repo: str, sha: str) -> dict:
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.get(
+                f"{self.api_base}/repos/{owner}/{repo}/commits/{sha}",
+                headers=self._headers(token),
+            )
+        if response.status_code == 404:
+            raise GitHubError("That commit was not found.", 404)
+        if response.status_code != 200:
+            raise GitHubError(f"GitHub refused the commit read ({response.status_code}).", 502)
+        return dict(response.json() or {})
+
+    async def create_pull_request(
+        self, owner: str, repo: str, *, head: str, base: str, title: str, body: str
+    ) -> dict:
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        return await self._write(
+            "POST",
+            f"{self.api_base}/repos/{owner}/{repo}/pulls",
+            token,
+            json={"head": head, "base": base, "title": title, "body": body},
+        )
+
+    async def get_pull_request(self, owner: str, repo: str, number: int) -> dict:
+        installation_id = await self.installation_for(owner, repo)
+        token = await self.installation_token(installation_id)
+        return await self._write(
+            "GET", f"{self.api_base}/repos/{owner}/{repo}/pulls/{number}", token
+        )
+
     async def list_repositories(self, installation_id: int) -> list[dict]:
         token = await self.installation_token(installation_id)
         async with httpx.AsyncClient(timeout=30) as client:
