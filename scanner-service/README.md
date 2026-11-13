@@ -589,7 +589,9 @@ this repository:
 
 1. **Add New → Project**, pick this repo.
 2. **Root Directory**: `scanner-service`.
-3. Framework preset: **Other** (Vercel reads `pyproject.toml`).
+3. Framework preset: **Other**. `vercel.json` in this directory builds `main.py`
+   with `@vercel/python` and routes every path to the WSGI `application`, so
+   `GET /health` and `POST /scan` are served as written.
 4. **Settings → Environment Variables**: `SCAN_SECRET` = a long random value
    (`openssl rand -hex 32`). Do not reuse a password.
 5. Deploy, then confirm `https://<service>.vercel.app/health` returns
