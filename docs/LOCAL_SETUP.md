@@ -160,6 +160,19 @@ Vercel):
 The service-role key (`SUPABASE_SERVICE_ROLE_KEY`) is server-only and must never
 be exposed to the browser or prefixed with `NEXT_PUBLIC_`.
 
+Next.js only inlines `NEXT_PUBLIC_*` values at build time, so a deployment that
+stores the Supabase values as `SUPABASE_URL` / `SUPABASE_ANON_KEY` (as the
+existing Vercel project did) leaves every browser client unconfigured even
+though the server works. The root layout therefore injects those public values
+into the document (`window.__VIBECHECK_PUBLIC__`), and `lib/env.ts` reads them at
+runtime. Precedence is: `NEXT_PUBLIC_*` if set, otherwise the injected runtime
+values from `SUPABASE_URL` / `SUPABASE_ANON_KEY`. Both are public by design —
+RLS is the boundary — and the service-role key is never included.
+
+Supabase publishable keys (`sb_publishable_…`) are accepted as-is by the pinned
+SDK (`@supabase/supabase-js` 2.119, `@supabase/ssr` 0.7); no JWT-shaped `anon`
+key is required.
+
 Supabase dashboard → Authentication → URL configuration:
 
 - **Site URL**: `http://localhost:3000` locally, the deployed origin otherwise.

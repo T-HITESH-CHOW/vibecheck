@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+
+import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
 import "./globals.css";
 
 /**
@@ -98,12 +100,36 @@ export const viewport: Viewport = {
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  // Public browser configuration. Next only inlines NEXT_PUBLIC_* at build time,
+  // so a deployment holding the Supabase values as SUPABASE_URL /
+  // SUPABASE_ANON_KEY would leave the browser unconfigured. Injecting them here
+  // makes the existing deployment configuration work without duplicating keys.
+  // The publishable/anon key is public by design; RLS is the boundary.
+  const publicConfig =
+    SUPABASE_URL && SUPABASE_ANON_KEY
+      ? JSON.stringify({
+          supabaseUrl: SUPABASE_URL,
+          supabaseAnonKey: SUPABASE_ANON_KEY,
+        }).replace(/</g, "\\u003c")
+      : null;
+
   return (
     <html
       lang="en"
       className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrains.variable}`}
     >
-      <body className="min-h-screen bg-void font-sans antialiased">{children}</body>
+      <body className="min-h-screen bg-void font-sans antialiased">
+        {publicConfig ? (
+          <script
+            id="vibecheck-public-config"
+            // eslint-disable-next-line react/no-danger
+            dangerouslySetInnerHTML={{
+              __html: `window.__VIBECHECK_PUBLIC__=${publicConfig};`,
+            }}
+          />
+        ) : null}
+        {children}
+      </body>
     </html>
   );
 }

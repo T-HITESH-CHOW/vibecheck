@@ -3,9 +3,10 @@
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
+import { supabasePublicConfig } from "@/lib/env";
 
 let client: SupabaseClient | null = null;
+let clientKey = "";
 
 /**
  * Browser Supabase client.
@@ -18,13 +19,20 @@ let client: SupabaseClient | null = null;
  * configured in the current environment.
  */
 export function getSupabaseBrowserClient(): SupabaseClient {
-  if (!client) {
-    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
-      throw new Error(
-        "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY.",
-      );
-    }
-    client = createBrowserClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  const config = supabasePublicConfig();
+
+  if (!config) {
+    throw new Error(
+      "Supabase is not configured for this deployment. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY, or the server-side SUPABASE_URL and SUPABASE_ANON_KEY, then redeploy.",
+    );
+  }
+
+  // The runtime-injected config can arrive after the first render, so the
+  // instance is keyed on the values it was created with.
+  const key = `${config.url}|${config.key}`;
+  if (!client || clientKey !== key) {
+    client = createBrowserClient(config.url, config.key);
+    clientKey = key;
   }
   return client;
 }
