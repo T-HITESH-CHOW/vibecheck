@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ScannerPanel } from "@/components/app/ScannerPanel";
 import { PageHeader, Pill, SetupNotice } from "@/components/app/ui";
 import { requireSession } from "@/lib/data/context";
 import { integrations as marketingIntegrations } from "@/lib/content";
@@ -59,13 +60,18 @@ export default async function IntegrationsPage() {
         })}
       </ul>
 
+      <div className="mt-5">
+        <ScannerPanel workspaceId={workspace.id} />
+      </div>
+
       <div className="mt-5 panel p-5">
         <h2 className="mono mb-2 text-ash">What is actually implemented</h2>
         <p className="font-mono text-[11px] leading-relaxed text-ash">
-          ZIP source upload works today. GitHub App installation and website URL
-          assessment require backend configuration (app id, private key, webhook
-          secret) and are not enabled in this build. There is no button here that
-          pretends otherwise.
+          Assessments, GitHub imports and AutoFix run through the configured API
+          service. When its URL, the GitHub App credentials or the OmniRoute
+          gateway are missing, the affected action reports that state instead of
+          returning invented results. A provider shows as connected only when a
+          configuration row exists for this workspace.
         </p>
       </div>
     </div>

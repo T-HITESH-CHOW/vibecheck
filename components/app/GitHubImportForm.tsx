@@ -4,6 +4,12 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import {
+  DEFAULT_SELECTION,
+  ScanSelectionFields,
+  toScanSelection,
+  type ScanSelectionState,
+} from "@/components/app/ScanSelectionFields";
+import {
   createApiClient,
   type GitHubBranch,
   type GitHubCommit,
@@ -48,6 +54,7 @@ export function GitHubImportForm({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scan, setScan] = useState<ScanRecord | null>(null);
+  const [selection, setSelection] = useState<ScanSelectionState>(DEFAULT_SELECTION);
 
   const api = useCallback(
     () => createApiClient(getSupabaseBrowserClient()),
@@ -185,6 +192,7 @@ export function GitHubImportForm({
       owner,
       repo,
       refValue,
+      toScanSelection(selection),
     );
     setPending(false);
 
@@ -330,6 +338,12 @@ export function GitHubImportForm({
             ) : null}
           </>
         )}
+
+        <ScanSelectionFields
+          value={selection}
+          onChange={setSelection}
+          disabled={pending}
+        />
 
         <button
           type="submit"

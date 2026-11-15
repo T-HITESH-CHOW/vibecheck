@@ -16,9 +16,55 @@ from fastapi import HTTPException, status
 
 from app.db import SupabaseRest, require_member, require_role, workspace_role
 from app.repository import ScanRepository, utcnow
+from app.scanners.health import scanner_status
 from app.scanners.registry import availability
 from app.security import Principal
 from app.storage import inspect_zip, sha256, store_source
+
+SEMGREP_DEPTHS = ("light", "standard", "deep")
+
+
+def resolve_scanners(
+    scanners: list[str] | None, semgrep: dict[str, Any] | None
+) -> tuple[list[str], dict[str, Any]]:
+    """Turn a client selection into queued job kinds plus a recorded config.
+
+    The client may name checks; it may not add one that is not in the registry,
+    and a disabled scanner is never queued.
+    """
+    selected = list(scanners) if scanners else list(JOB_KINDS)
+    unknown = sorted({name for name in selected if name not in JOB_KINDS})
+    if unknown:
+        raise HTTPException(422, f"Unknown scanner: {', '.join(unknown)}")
+
+    requested: dict[str, Any] = {}
+    if semgrep is not None:
+        enabled = bool(semgrep.get("enabled", True))
+        if enabled and "semgrep" not in selected:
+            selected.append("semgrep")
+        if not enabled:
+            selected = [name for name in selected if name != "semgrep"]
+
+        depth = str(semgrep.get("depth") or "standard")
+        if depth not in SEMGREP_DEPTHS:
+            raise HTTPException(422, "Semgrep depth must be light, standard or deep.")
+        exclude = semgrep.get("exclude") or []
+        languages = semgrep.get("languages") or []
+        requested["semgrep"] = {
+            "enabled": enabled,
+            "depth": depth,
+            "timeout_seconds": semgrep.get("timeout_seconds"),
+            "exclude": [str(item)[:120] for item in exclude][:20],
+            "languages": [str(item)[:40] for item in languages][:20],
+        }
+
+    ordered = [name for name in JOB_KINDS if name in selected]
+    if not ordered:
+        raise HTTPException(422, "At least one scanner has to be enabled for a scan.")
+
+    requested["scanners"] = ordered
+    requested["requested_at"] = utcnow()
+    return ordered, requested
 
 JOB_KINDS = ["native_secrets", "static_checks", "semgrep", "gitleaks", "osv"]
 WRITE_ROLES = ("owner", "admin", "analyst", "developer")
@@ -41,9 +87,13 @@ class ScanService:
         project_id: str,
         source_id: str,
         trigger: str = "manual",
+        scanners: list[str] | None = None,
+        semgrep: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         role = await self._role(principal, workspace_id)
         require_role(role, WRITE_ROLES)
+
+        kinds, requested = resolve_scanners(scanners, semgrep)
 
         project = await self._repo.get_project(project_id)
         if not project or project.get("workspace_id") != workspace_id:
@@ -62,8 +112,15 @@ class ScanService:
                 "trigger": trigger,
                 "status": "queued",
                 "findings_total": 0,
+                "coverage": {
+                    "scanners": {},
+                    "tool_runs": [],
+                    "technologies": [],
+                    "limitations": [],
+                    "requested": requested,
+                },
             },
-            JOB_KINDS,
+            kinds,
         )
 
         await self._repo.audit(
@@ -73,7 +130,11 @@ class ScanService:
                 "action": "scan.created",
                 "entity_type": "scan",
                 "entity_id": scan["id"],
-                "metadata": {"trigger": trigger, "project_id": project_id},
+                "metadata": {
+                    "trigger": trigger,
+                    "project_id": project_id,
+                    "scanners": kinds,
+                },
             }
         )
         return scan
@@ -550,6 +611,8 @@ class ScanService:
         owner: str,
         repo: str,
         ref: str | None = None,
+        scanners: list[str] | None = None,
+        semgrep: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Import a repository archive through the read-only GitHub App.
 
@@ -558,6 +621,8 @@ class ScanService:
         """
         role = await self._role(principal, workspace_id)
         require_role(role, WRITE_ROLES)
+
+        kinds, requested = resolve_scanners(scanners, semgrep)
 
         project = await self._repo.get_project(project_id)
         if not project or project.get("workspace_id") != workspace_id:
@@ -572,8 +637,25 @@ class ScanService:
                 "The GitHub App is not configured on this deployment, so no repository can be imported.",
             )
 
+        # Pin the import to an exact commit: a ref can move between the request
+        # and the download, and every later AutoFix analysis must read the same
+        # bytes the scan saw.
+        pinned_ref = ref
+        commit_sha = ""
+        lister = getattr(app, "list_commits", None)
+        if lister is not None:
+            try:
+                commits = await lister(owner, repo, ref, per_page=1)
+                if commits:
+                    commit_sha = str(commits[0].get("sha") or "")
+                    pinned_ref = commit_sha or ref
+            except GitHubError:
+                # A ref that cannot be listed is left as supplied; the download
+                # below is the authoritative read and will surface its own error.
+                commit_sha = ""
+
         try:
-            data = await app.download_zipball(owner, repo, ref)
+            data = await app.download_zipball(owner, repo, pinned_ref)
         except GitHubError as exc:
             raise HTTPException(exc.status_code, exc.message) from exc
 
@@ -591,6 +673,14 @@ class ScanService:
                 "sha256": sha256(data),
                 "size_bytes": len(data),
                 "file_count": info["file_count"],
+                "branch": ref or None,
+                "commit_sha": commit_sha or None,
+                "metadata": {
+                    "owner": owner,
+                    "repo": repo,
+                    "ref": ref,
+                    "commit_sha": commit_sha or None,
+                },
                 "created_by": principal.id,
             }
         )
@@ -604,8 +694,15 @@ class ScanService:
                 "trigger": "manual",
                 "status": "queued",
                 "findings_total": 0,
+                "coverage": {
+                    "scanners": {},
+                    "tool_runs": [],
+                    "technologies": [],
+                    "limitations": [],
+                    "requested": requested,
+                },
             },
-            JOB_KINDS,
+            kinds,
         )
 
         await self._repo.audit(
@@ -620,6 +717,7 @@ class ScanService:
                     "bytes": len(data),
                     "files": info["file_count"],
                     "scan_id": scan["id"],
+                    "commit_sha": commit_sha or None,
                 },
             }
         )
@@ -810,6 +908,68 @@ class ScanService:
             params={"finding_id": f"eq.{finding_id}", "select": "*", "limit": "50"},
         )
         return {"finding": rows[0], "evidence": evidence}
+
+    async def scanner_report(
+        self, principal: Principal, workspace_id: str, name: str
+    ) -> dict[str, Any]:
+        """Capability plus the last real executions, scoped by workspace RLS."""
+        import json
+
+        role = await self._role(principal, workspace_id)
+        require_member(role)
+
+        if name not in JOB_KINDS:
+            raise HTTPException(404, f"No scanner named {name!r} is registered.")
+
+        db = SupabaseRest(principal.token)
+        jobs = await db.select(
+            "scan_jobs",
+            params={
+                "workspace_id": f"eq.{workspace_id}",
+                "kind": f"eq.{name}",
+                "select": "id,scan_id,status,started_at,finished_at,error_message,output_ref",
+                "order": "created_at.desc",
+                "limit": "10",
+            },
+        )
+
+        scan_ids = sorted({str(job["scan_id"]) for job in jobs if job.get("scan_id")})
+        scans: list[dict[str, Any]] = []
+        if scan_ids:
+            scans = await db.select(
+                "scans",
+                params={
+                    "id": f"in.({','.join(scan_ids)})",
+                    "select": "id,status,findings_total,started_at,completed_at,coverage,scanner_versions",
+                    "limit": "10",
+                },
+            )
+        by_id = {str(row["id"]): row for row in scans}
+
+        runs: list[dict[str, Any]] = []
+        for job in jobs[:5]:
+            scan = by_id.get(str(job.get("scan_id"))) or {}
+            duration = None
+            raw_ref = job.get("output_ref")
+            if isinstance(raw_ref, str) and raw_ref.strip().startswith("{"):
+                try:
+                    duration = json.loads(raw_ref).get("duration_ms")
+                except json.JSONDecodeError:
+                    duration = None
+            runs.append(
+                {
+                    "scan_id": job.get("scan_id"),
+                    "job_status": job.get("status"),
+                    "scan_status": scan.get("status"),
+                    "findings_total": scan.get("findings_total"),
+                    "duration_ms": duration,
+                    "started_at": job.get("started_at") or scan.get("started_at"),
+                    "finished_at": job.get("finished_at") or scan.get("completed_at"),
+                    "error_message": job.get("error_message"),
+                }
+            )
+
+        return {"scanner": scanner_status(name), "runs": runs}
 
     def capabilities(self) -> dict[str, Any]:
         return {"scanners": availability()}

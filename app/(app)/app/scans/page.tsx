@@ -55,6 +55,11 @@ export default async function ScansPage() {
         eyebrow="Assessments"
         title="Assessment history"
         description="Every row is a real queued, running or finished run. A run with no findings is not the same as a secure application — open a run to see which checks actually executed."
+        actions={
+          <Link href="/app/scans/new" className="btn btn-primary h-9 px-3">
+            Start assessment
+          </Link>
+        }
       />
 
       {error ? (
@@ -64,8 +69,8 @@ export default async function ScansPage() {
           title="No assessments have been queued"
           body="Open a project and add a source — a website URL, a repository or a ZIP archive. The run appears here as soon as the backend accepts it."
           action={
-            <Link href="/app/projects" className="btn btn-outline h-9 px-3">
-              Go to projects
+            <Link href="/app/scans/new" className="btn btn-primary h-9 px-3">
+              Start an assessment
             </Link>
           }
         />

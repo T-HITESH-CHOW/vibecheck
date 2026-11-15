@@ -87,11 +87,13 @@ class Finding:
 class ToolResult:
     tool: str
     version: str = ""
-    status: str = "skipped"  # ran | skipped | failed | timeout
+    status: str = "skipped"  # ran | skipped | failed | timeout | cancelled
     exit_code: int | None = None
     duration_ms: int = 0
     detail: str = ""
     findings: int = 0
+    languages: list[str] = field(default_factory=list)
+    raw_ref: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -102,6 +104,8 @@ class ToolResult:
             "duration_ms": self.duration_ms,
             "detail": self.detail,
             "findings": self.findings,
+            "languages": list(self.languages),
+            "raw_ref": self.raw_ref,
         }
 
 
@@ -127,6 +131,8 @@ class ScanCoverage:
 class ScanOutput:
     findings: list[Finding] = field(default_factory=list)
     coverage: ScanCoverage = field(default_factory=ScanCoverage)
+    # Raw scanner JSON per tool, kept for audit and never used to build claims.
+    raw_outputs: dict[str, Any] = field(default_factory=dict)
 
     def dedupe(self) -> list[Finding]:
         seen: dict[str, Finding] = {}

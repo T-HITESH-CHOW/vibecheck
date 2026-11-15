@@ -1,15 +1,5 @@
-export const primaryNav = [
-  { label: "Platform", href: "/platform" },
-  { label: "How It Works", href: "/how-it-works" },
-  { label: "Integrations", href: "/integrations" },
-  { label: "Developers", href: "/developers" },
-  { label: "Scanner", href: "/scan" },
-  { label: "Pricing", href: "/pricing" },
-] as const;
-
-export const secondaryNav = [
-  { label: "About", href: "/about" },
-] as const;
+// Public navigation lives in components/navigation/nav-config.tsx so the
+// header and footer read the same destinations.
 
 export type CapabilityStatus = "mvp" | "development" | "planned";
 

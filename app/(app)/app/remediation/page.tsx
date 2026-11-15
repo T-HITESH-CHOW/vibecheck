@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { FixNowButton } from "@/components/app/FixNowButton";
 import { EmptyState, PageHeader, Pill, SetupNotice, SeverityDot } from "@/components/app/ui";
 import { requireSession } from "@/lib/data/context";
 
@@ -11,6 +12,7 @@ type Row = {
   severity: string;
   status: string;
   remediation: string | null;
+  file_path: string | null;
   updated_at: string;
 };
 
@@ -20,7 +22,7 @@ export default async function RemediationPage() {
 
   const { data, error } = await supabase
     .from("findings")
-    .select("id, title, severity, status, remediation, updated_at")
+    .select("id, title, severity, status, remediation, file_path, updated_at")
     .eq("workspace_id", workspace.id)
     .in("status", ["fix_proposed", "fixed", "ready_for_verification", "still_present"])
     .order("updated_at", { ascending: false })
@@ -62,7 +64,15 @@ export default async function RemediationPage() {
                   </span>
                   {row.title}
                 </Link>
-                <Pill>{row.status.replace(/_/g, " ")}</Pill>
+                <div className="flex shrink-0 items-center gap-2">
+                  <Pill>{row.status.replace(/_/g, " ")}</Pill>
+                  <FixNowButton
+                    findingId={row.id}
+                    compact
+                    eligible={Boolean(row.file_path)}
+                    reason="No source location is stored for this finding."
+                  />
+                </div>
               </div>
               {row.remediation ? (
                 <p className="mt-2 max-w-2xl font-mono text-[10.5px] leading-relaxed text-ash">

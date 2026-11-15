@@ -1,66 +1,291 @@
 rules:
-  - id: vibecheck.no-eval
-    message: >-
-      eval() executes its argument as code. If any part of the value is
-      attacker-controlled this becomes remote code execution.
+  # ------------------------------------------------------------------ python
+  - id: vibecheck.command-injection
+    languages: [python]
     severity: ERROR
-    languages: [javascript, typescript, python]
+    message: >-
+      A shell receives a command string built at runtime. If any part of that
+      string is attacker-influenced, the value is interpreted as part of the
+      command and this becomes OS command injection.
     pattern-either:
-      - pattern: eval(...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+      - pattern: subprocess.$F(..., shell=True, ...)
     metadata:
       category: security
       confidence: MEDIUM
+      cwe:
+        - "CWE-78: Improper Neutralization of Special Elements used in an OS Command (OS Command Injection)"
+      owasp:
+        - "A03:2021 - Injection"
+      remediation: >-
+        Pass an argument list to subprocess.run without shell=True, and validate
+        the value against an allowlist before it reaches the process.
+
+  - id: vibecheck.sql-string-concat
+    languages: [python]
+    severity: ERROR
+    message: >-
+      SQL text is assembled from interpolated values. A value that can change
+      the statement is SQL injection; use bound parameters instead.
+    pattern-either:
+      - pattern: $CURSOR.execute(f"...", ...)
+      - pattern: $CURSOR.executemany(f"...", ...)
+      - pattern: $CURSOR.execute("..." + $X, ...)
+      - pattern: $CURSOR.execute("..." % $X, ...)
+      - pattern: $CURSOR.execute("...".format(...), ...)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe:
+        - "CWE-89: Improper Neutralization of Special Elements used in an SQL Command (SQL Injection)"
+      owasp:
+        - "A03:2021 - Injection"
+      remediation: Use parameterised queries and pass values separately.
+
+  - id: vibecheck.no-eval
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    message: >-
+      eval() executes its argument as code. If any part of the value is
+      attacker-controlled this becomes remote code execution.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe:
+        - "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code (Eval Injection)"
+      owasp:
+        - "A03:2021 - Injection"
       remediation: Replace eval with an explicit parser or dispatch table.
 
   - id: vibecheck.tls-verify-disabled
-    message: >-
-      Certificate verification is disabled, so the client will accept any
-      certificate presented on the network path.
-    severity: ERROR
     languages: [python]
+    severity: ERROR
+    message: >-
+      Certificate verification is disabled, so the client accepts any
+      certificate presented on the network path.
     pattern-either:
       - pattern: requests.$METHOD(..., verify=False, ...)
       - pattern: httpx.$METHOD(..., verify=False, ...)
     metadata:
       category: security
       confidence: HIGH
+      cwe:
+        - "CWE-295: Improper Certificate Validation"
+      owasp:
+        - "A07:2021 - Identification and Authentication Failures"
       remediation: Re-enable verification and fix the trust chain.
 
+  - id: vibecheck.jwt-no-verify
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    message: >-
+      JWT decoding without signature verification accepts forged tokens.
+    pattern-regex: '"verify_signature"\s*:\s*(False|false)'
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe:
+        - "CWE-347: Improper Verification of Cryptographic Signature"
+      owasp:
+        - "A07:2021 - Identification and Authentication Failures"
+      remediation: Verify the signature against the issuer's published keys.
+
+  - id: vibecheck.insecure-deserialization
+    languages: [python]
+    severity: ERROR
+    message: >-
+      pickle.loads reconstructs arbitrary objects from bytes. Loading data from
+      an untrusted source is remote code execution, not data parsing.
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load(..., Loader=yaml.Loader, ...)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe:
+        - "CWE-502: Deserialization of Untrusted Data"
+      owasp:
+        - "A08:2021 - Software and Data Integrity Failures"
+      remediation: Use a data-only format such as JSON, or yaml.safe_load.
+
+  - id: vibecheck.weak-hash
+    languages: [python, javascript, typescript, java]
+    severity: WARNING
+    message: >-
+      MD5 and SHA-1 are broken for collision resistance and unsuitable for
+      signatures, integrity or password storage.
+    pattern-either:
+      - pattern: hashlib.md5(...)
+      - pattern: hashlib.sha1(...)
+      - pattern: crypto.createHash("md5")
+      - pattern: crypto.createHash("sha1")
+      - pattern: MessageDigest.getInstance("MD5")
+      - pattern: MessageDigest.getInstance("SHA-1")
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe:
+        - "CWE-327: Use of a Broken or Risky Cryptographic Algorithm"
+      owasp:
+        - "A02:2021 - Cryptographic Failures"
+      remediation: Use SHA-256 or stronger, and a password hash for credentials.
+
+  # -------------------------------------------------------------- javascript
+  - id: vibecheck.js-child-process
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      A shell is invoked from Node. A command string built from request data is
+      OS command injection.
+    pattern-either:
+      - pattern: child_process.exec(...)
+      - pattern: child_process.execSync(...)
+      - pattern: execSync(...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe:
+        - "CWE-78: Improper Neutralization of Special Elements used in an OS Command (OS Command Injection)"
+      owasp:
+        - "A03:2021 - Injection"
+      remediation: Use execFile with an argument array, or spawn without a shell.
+
+  - id: vibecheck.dangerous-html
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      Raw HTML is injected into the DOM. Unsanitised values in this position
+      are cross-site scripting.
+    pattern-either:
+      - pattern: dangerouslySetInnerHTML={...}
+      - pattern: $EL.innerHTML = $X
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe:
+        - "CWE-79: Improper Neutralization of Input During Web Page Generation (Cross-site Scripting)"
+      owasp:
+        - "A03:2021 - Injection"
+      remediation: Render text, or sanitise with a vetted HTML sanitiser.
+
   - id: vibecheck.service-role-in-client
+    languages: [javascript, typescript]
+    severity: ERROR
     message: >-
       A service-role key referenced through a NEXT_PUBLIC_ variable is bundled
       into browser JavaScript, where anyone can read it.
-    severity: ERROR
-    languages: [javascript, typescript]
     pattern-regex: NEXT_PUBLIC_[A-Z_]*SERVICE_ROLE
     metadata:
       category: security
       confidence: HIGH
+      cwe:
+        - "CWE-798: Use of Hard-coded Credentials"
+      owasp:
+        - "A05:2021 - Security Misconfiguration"
       remediation: Read service-role keys only in server code.
 
-  - id: vibecheck.sql-string-concat
-    message: >-
-      SQL text appears to be built from interpolated values. Use parameterised
-      queries so values cannot change the statement.
+  # -------------------------------------------------------- java, go, php, ruby
+  - id: vibecheck.java-runtime-exec
+    languages: [java]
     severity: ERROR
-    languages: [python]
+    message: >-
+      Runtime.exec executes a command string. Values that reach it from outside
+      the process become command injection.
     pattern-either:
-      - pattern: $CURSOR.execute(f"...", ...)
-      - pattern: $CURSOR.execute("..." + $X, ...)
-      - pattern: $CURSOR.execute("...%s..." % $X, ...)
+      - pattern: Runtime.getRuntime().exec(...)
+      - pattern: $ST.executeQuery("..." + $X)
+      - pattern: $ST.execute("..." + $X)
     metadata:
       category: security
-      confidence: HIGH
-      remediation: Use bound parameters.
+      confidence: MEDIUM
+      cwe:
+        - "CWE-78: Improper Neutralization of Special Elements used in an OS Command (OS Command Injection)"
+        - "CWE-89: Improper Neutralization of Special Elements used in an SQL Command (SQL Injection)"
+      owasp:
+        - "A03:2021 - Injection"
+      remediation: Use a ProcessBuilder argument list and prepared statements.
 
-  - id: vibecheck.jwt-no-verify
-    message: >-
-      JWT decoding without signature verification accepts forged tokens.
+  - id: vibecheck.go-shell-command
+    languages: [go]
     severity: ERROR
-    languages: [python]
-    pattern-either:
-      - pattern: jwt.decode(..., options={"verify_signature": False}, ...)
+    message: >-
+      A shell interpreter is started with -c. A concatenated command string is
+      OS command injection.
+    patterns:
+      - pattern: exec.Command($SHELL, "-c", ...)
+      - metavariable-regex:
+          metavariable: $SHELL
+          regex: '"(sh|bash|zsh|cmd|powershell)"'
     metadata:
       category: security
       confidence: HIGH
-      remediation: Verify the signature against the issuer's published keys.
+      cwe:
+        - "CWE-78: Improper Neutralization of Special Elements used in an OS Command (OS Command Injection)"
+      owasp:
+        - "A03:2021 - Injection"
+      remediation: Invoke the binary directly with separate arguments.
+
+  - id: vibecheck.php-shell-exec
+    languages: [php]
+    severity: ERROR
+    message: >-
+      PHP executes a shell command. Request data reaching this call is remote
+      code execution on the server.
+    pattern-either:
+      - pattern: shell_exec(...)
+      - pattern: system(...)
+      - pattern: passthru(...)
+      - pattern: eval(...)
+    metadata:
+      category: security
+      confidence: MEDIUM
+      cwe:
+        - "CWE-78: Improper Neutralization of Special Elements used in an OS Command (OS Command Injection)"
+      owasp:
+        - "A03:2021 - Injection"
+      remediation: Avoid the shell; use a library or an allowlist of operations.
+
+  - id: vibecheck.ruby-yaml-load
+    languages: [ruby]
+    severity: ERROR
+    message: >-
+      YAML.load can instantiate arbitrary Ruby objects. Untrusted input in this
+      position is remote code execution.
+    pattern-either:
+      - pattern: YAML.load(...)
+      - pattern: Marshal.load(...)
+      - pattern: eval(...)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe:
+        - "CWE-502: Deserialization of Untrusted Data"
+      owasp:
+        - "A08:2021 - Software and Data Integrity Failures"
+      remediation: Use YAML.safe_load and avoid Marshal for external data.
+
+  # -------------------------------------------------------------------- c/c++
+  - id: vibecheck.c-unsafe-copy
+    languages: [c, cpp]
+    severity: WARNING
+    message: >-
+      An unbounded copy or input function writes past the destination buffer
+      when the source is longer than expected.
+    pattern-either:
+      - pattern: strcpy($DST, $SRC)
+      - pattern: strcat($DST, $SRC)
+      - pattern: gets($BUF)
+      - pattern: sprintf($BUF, ...)
+    metadata:
+      category: security
+      confidence: HIGH
+      cwe:
+        - "CWE-120: Buffer Copy without Checking Size of Input (Classic Buffer Overflow)"
+      owasp:
+        - "A06:2021 - Vulnerable and Outdated Components"
+      remediation: Use snprintf or strlcpy with the destination size.

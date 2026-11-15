@@ -209,6 +209,46 @@ export interface Capabilities {
   [key: string]: unknown;
 }
 
+export interface ScannerCheck {
+  name: string;
+  status: string;
+  detail?: string;
+}
+
+export interface ScannerRecord {
+  name: string;
+  available: boolean;
+  version: string;
+  healthy: boolean;
+  detail: string;
+  binary_path: string | null;
+  languages: string[];
+  checks: ScannerCheck[];
+  config: Record<string, unknown>;
+}
+
+export interface ScannerRun {
+  scan_id: string | null;
+  job_status: string | null;
+  scan_status: string | null;
+  findings_total: number | null;
+  duration_ms: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error_message: string | null;
+}
+
+export type ScanSelection = {
+  scanners?: string[];
+  semgrep?: {
+    enabled: boolean;
+    depth: "light" | "standard" | "deep";
+    timeout_seconds?: number | null;
+    exclude?: string[];
+    languages?: string[];
+  };
+};
+
 export type RequirementSeverity = "critical" | "high" | "medium" | "low";
 
 export interface ContractRequirementInput {
@@ -318,6 +358,126 @@ export interface ExecutionRecordRow {
   duration_ms: number | null;
   detail: string | null;
   created_at: string;
+}
+
+export type AutofixStatus =
+  | "blocked"
+  | "proposed"
+  | "validation_failed"
+  | "approved"
+  | "rejected"
+  | "failed"
+  | "pr_created"
+  | "pr_closed"
+  | "merged"
+  | "verification_pending"
+  | "verified_resolved"
+  | "still_present"
+  | "regression_detected"
+  | "verification_inconclusive";
+
+export interface AutofixProposalRecord {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  finding_id: string;
+  source_id: string | null;
+  status: AutofixStatus;
+  stage: string | null;
+  blocked_reason: string | null;
+  repository_owner: string | null;
+  repository_repo: string | null;
+  base_branch: string | null;
+  base_commit_sha: string | null;
+  proposal_commit_sha: string | null;
+  merged_commit_sha: string | null;
+  verification_scan_id: string | null;
+  model: string | null;
+  confidence: string | null;
+  summary: string | null;
+  diff: string | null;
+  files: Array<{ path: string; additions: number; deletions: number; diff: string }>;
+  reasoning: ReasoningResult | null;
+  generation: {
+    root_cause?: string;
+    why_it_fixes?: string;
+    tests?: string[];
+    regressions?: string[];
+    limitations?: string[];
+    pinned_revision?: string;
+    files_read?: string[];
+  } | null;
+  rejected_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutofixPatchRecord {
+  id: string;
+  proposal_id: string;
+  file_path: string;
+  additions: number;
+  deletions: number;
+  original_content: string | null;
+  patched_content: string | null;
+  diff: string;
+}
+
+export interface AutofixValidationRecord {
+  id: string;
+  proposal_id: string;
+  check_name: string;
+  status: "passed" | "failed" | "not_run";
+  detail: string | null;
+  created_at: string;
+}
+
+export interface AutofixPullRequestRecord {
+  id: string;
+  proposal_id: string;
+  number: number;
+  url: string;
+  branch: string;
+  base: string | null;
+  state: string;
+  merge_commit_sha: string | null;
+  merged_at: string | null;
+  created_at: string;
+}
+
+export interface ReasoningResult {
+  status: "model" | "deterministic" | "unavailable";
+  ai_available: boolean;
+  model: string | null;
+  prompt_version?: string;
+  labels: string[];
+  sections: {
+    plain?: string;
+    technical?: string;
+    root_cause?: string;
+    affected_component?: string;
+    impact?: string;
+    confidence?: string;
+    uncertainty?: string;
+    remediation?: string;
+    verification?: string;
+  };
+  evidence_refs?: string[];
+  unsupported_refs?: string[];
+  limitations?: string[];
+  answer?: string;
+  highlights?: string[];
+  finding_refs?: string[];
+  pinned_revision?: string;
+}
+
+export interface AutofixDetail {
+  proposal: AutofixProposalRecord;
+  patches: AutofixPatchRecord[];
+  validations: AutofixValidationRecord[];
+  pull_request: AutofixPullRequestRecord | null;
+  finding: FindingRecord | null;
+  approvable: boolean;
 }
 
 function backendOrigin(): string {
@@ -502,6 +662,7 @@ export function createApiClient(supabase: SupabaseClient) {
       projectId: string,
       sourceId: string,
       trigger: "manual" | "push" | "scheduled" = "manual",
+      selection: ScanSelection = {},
     ) {
       return authed<{ scan: ScanRecord }>("POST", "/v1/scans", {
         body: JSON.stringify({
@@ -509,8 +670,38 @@ export function createApiClient(supabase: SupabaseClient) {
           project_id: projectId,
           source_id: sourceId,
           trigger,
+          ...selection,
         }),
       });
+    },
+
+    async scanners() {
+      return request<{ scanners: ScannerRecord[] }>("GET", "/v1/scanners", {
+        token: null,
+      });
+    },
+
+    async scanner(name: string) {
+      return request<{ scanner: ScannerRecord }>(
+        "GET",
+        `/v1/scanners/${encodeURIComponent(name)}`,
+        { token: null },
+      );
+    },
+
+    async probeScanner(name: string) {
+      return authed<{ scanner: ScannerRecord }>(
+        "POST",
+        `/v1/scanners/${encodeURIComponent(name)}/probe`,
+        { body: JSON.stringify({}) },
+      );
+    },
+
+    async workspaceScanner(workspaceId: string, name: string) {
+      return authed<{ scanner: ScannerRecord; runs: ScannerRun[] }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/scanners/${encodeURIComponent(name)}`,
+      );
     },
 
     async getScan(scanId: string) {
@@ -565,6 +756,7 @@ export function createApiClient(supabase: SupabaseClient) {
       owner: string,
       repo: string,
       ref?: string,
+      selection: ScanSelection = {},
     ) {
       return authed<{ source: SourceRecord; scan: ScanRecord }>(
         "POST",
@@ -575,6 +767,7 @@ export function createApiClient(supabase: SupabaseClient) {
             owner,
             repo,
             ref: ref?.trim() ? ref.trim() : undefined,
+            ...selection,
           }),
         },
       );
@@ -866,6 +1059,123 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<{ events: Array<Record<string, unknown>> }>(
         "GET",
         `/v1/workspaces/${encodeURIComponent(workspaceId)}/github/events${query}`,
+      );
+    },
+
+    // ---------------------------------------------------------------- V3
+    async reasonFinding(findingId: string, allowModel = true) {
+      return authed<ReasoningResult & { session?: Record<string, unknown> }>(
+        "POST",
+        `/v1/findings/${encodeURIComponent(findingId)}/reasoning`,
+        { body: JSON.stringify({ allow_model: allowModel }) },
+      );
+    },
+
+    async latestReasoning(findingId: string) {
+      return authed<{ session: Record<string, unknown> | null }>(
+        "GET",
+        `/v1/findings/${encodeURIComponent(findingId)}/reasoning`,
+      );
+    },
+
+    async askProject(
+      workspaceId: string,
+      projectId: string,
+      question: string,
+      allowModel = true,
+    ) {
+      return authed<ReasoningResult & { session?: Record<string, unknown> }>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/reasoning/ask`,
+        { body: JSON.stringify({ question, allow_model: allowModel }) },
+      );
+    },
+
+    async listAutofix(
+      workspaceId: string,
+      filters: {
+        status?: string;
+        projectId?: string;
+        severity?: Severity;
+        repository?: string;
+        since?: string;
+      } = {},
+    ) {
+      const params = new URLSearchParams();
+      if (filters.status) params.set("status", filters.status);
+      if (filters.projectId) params.set("project_id", filters.projectId);
+      if (filters.severity) params.set("severity", filters.severity);
+      if (filters.repository) params.set("repository", filters.repository);
+      if (filters.since) params.set("since", filters.since);
+      const query = params.toString();
+      return authed<{
+        proposals: AutofixProposalRecord[];
+        counts: Record<string, number>;
+        pull_requests: AutofixPullRequestRecord[];
+      }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/autofix${query ? `?${query}` : ""}`,
+      );
+    },
+
+    async createAutofix(findingId: string, allowModel = true) {
+      return authed<AutofixDetail>(
+        "POST",
+        `/v1/findings/${encodeURIComponent(findingId)}/autofix`,
+        { body: JSON.stringify({ allow_model: allowModel }) },
+      );
+    },
+
+    async getAutofix(proposalId: string) {
+      return authed<AutofixDetail>(
+        "GET",
+        `/v1/autofix/proposals/${encodeURIComponent(proposalId)}`,
+      );
+    },
+
+    async regenerateAutofix(proposalId: string, allowModel = true) {
+      return authed<AutofixDetail>(
+        "POST",
+        `/v1/autofix/proposals/${encodeURIComponent(proposalId)}/regenerate`,
+        { body: JSON.stringify({ allow_model: allowModel }) },
+      );
+    },
+
+    async rejectAutofix(proposalId: string, reason: string) {
+      return authed<AutofixDetail>(
+        "POST",
+        `/v1/autofix/proposals/${encodeURIComponent(proposalId)}/reject`,
+        { body: JSON.stringify({ reason }) },
+      );
+    },
+
+    async editAutofixPatch(proposalId: string, diff: string, note = "") {
+      return authed<AutofixDetail>(
+        "PATCH",
+        `/v1/autofix/proposals/${encodeURIComponent(proposalId)}/patch`,
+        { body: JSON.stringify({ diff, note }) },
+      );
+    },
+
+    async approveAutofix(proposalId: string) {
+      return authed<AutofixDetail>(
+        "POST",
+        `/v1/autofix/proposals/${encodeURIComponent(proposalId)}/approve`,
+        { body: JSON.stringify({ confirm: true }) },
+      );
+    },
+
+    async verifyAutofix(proposalId: string) {
+      return authed<AutofixDetail>(
+        "POST",
+        `/v1/autofix/proposals/${encodeURIComponent(proposalId)}/verify`,
+      );
+    },
+
+    async reconcileAutofix(proposalId: string) {
+      return authed<AutofixDetail>(
+        "POST",
+        `/v1/autofix/proposals/${encodeURIComponent(proposalId)}/reconcile`,
       );
     },
   };

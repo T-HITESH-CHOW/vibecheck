@@ -39,81 +39,17 @@ def _run(argv: list[str], timeout: int, cwd: Path | None = None):
 
 
 def run_semgrep(root: Path, findings: list[Finding]) -> ToolResult:
-    binary = resolve_binary("semgrep")
-    result = ToolResult(tool="semgrep", version=version_of("semgrep"))
+    """Kept for callers outside the worker.
 
-    if not binary:
-        result.status = "skipped"
-        result.detail = "semgrep is not installed on this worker."
-        return result
+    Semgrep now lives in app.scanners.adapters.semgrep; this function delegates
+    so there is exactly one implementation of argument building, parsing and
+    normalization.
+    """
+    from app.scanners.adapters.semgrep import SemgrepAdapter
 
-    if not RULES_DIR.is_dir():
-        result.status = "skipped"
-        result.detail = "Bundled rule directory is missing."
-        return result
-
-    argv = [
-        binary,
-        "scan",
-        "--config",
-        str(RULES_DIR),
-        "--json",
-        "--metrics=off",
-        "--quiet",
-        "--timeout",
-        "120",
-        "--max-target-bytes",
-        "2000000",
-        str(root),
-    ]
-
-    completed, duration, failure = _run(argv, settings.scanner_timeout_seconds)
-    result.duration_ms = duration
-
-    if failure == "timeout":
-        result.status = "timeout"
-        result.detail = "Semgrep exceeded its time budget."
-        return result
-    if failure or completed is None:
-        result.status = "failed"
-        result.detail = f"Semgrep could not run: {failure}"
-        return result
-
-    result.exit_code = completed.returncode
-    result.status = "ran"
-
-    try:
-        payload = json.loads(completed.stdout or "{}")
-    except json.JSONDecodeError:
-        result.status = "failed"
-        result.detail = "Semgrep returned unparsable JSON."
-        return result
-
-    for item in payload.get("results", [])[:2000]:
-        extra = item.get("extra", {}) or {}
-        start = (item.get("start") or {}).get("line") or 0
-        end = (item.get("end") or {}).get("line") or start
-        findings.append(
-            Finding(
-                scanner="semgrep",
-                rule_id=item.get("check_id", "semgrep.unknown"),
-                title=(extra.get("message") or "Semgrep rule matched")[:200],
-                severity=_map_severity(extra.get("severity")),
-                category="code",
-                confidence="medium",
-                description=(extra.get("message") or "")[:4000],
-                file_path=item.get("path", ""),
-                line_start=int(start),
-                line_end=int(end),
-                evidence=str(extra.get("lines", ""))[:600],
-                remediation=_remediation(extra),
-                metadata={"scanner_version": result.version},
-            ).normalize()
-        )
-
-    result.findings = len(payload.get("results", []))
-    result.detail = f"{result.findings} rule matches"
-    return result
+    run = SemgrepAdapter().run(root)
+    findings.extend(run.findings)
+    return run.result
 
 
 def run_gitleaks(root: Path, findings: list[Finding]) -> ToolResult:

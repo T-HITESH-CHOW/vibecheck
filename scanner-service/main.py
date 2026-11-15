@@ -25,6 +25,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import platform
 import re
 import shutil
 import tempfile
@@ -139,6 +140,7 @@ def application(environ, start_response):
             return _json(start_response, 200, {
                 "status": "ok",
                 "engine": f"vulnscan {__version__}",
+                "python": platform.python_version(),
             })
 
         if path != "/scan":

@@ -5,6 +5,11 @@ import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ArrowRight, Eye, EyeOff, LoaderCircle, X } from "lucide-react";
 
+import {
+  EMAIL_PATTERN,
+  friendlyAuthError,
+  isDuplicateSignup,
+} from "@/lib/auth/errors";
 import { cn } from "@/lib/cn";
 import { supabaseConfigured } from "@/lib/env";
 import { safeNextPath } from "@/lib/safe-next";
@@ -35,27 +40,6 @@ const TITLES: Record<AuthMode, { title: string; description: string }> = {
     description: "If that address has an account, the link is on its way.",
   },
 };
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function friendlyAuthError(message: string): string {
-  switch (message) {
-    case "Invalid login credentials":
-      return "Email or password is incorrect.";
-    case "Email not confirmed":
-      return "Confirm your email address first — the link is in your inbox.";
-    case "User already registered":
-      return "That email already has an account. Sign in instead.";
-    case "Password should be at least 6 characters.":
-      return "Use at least 8 characters.";
-    case "Email rate limit exceeded":
-      return "Too many attempts. Wait a minute and try again.";
-    case "Signups not allowed for this instance":
-      return "This project has sign-ups disabled. Ask the owner to enable them in Supabase.";
-    default:
-      return message;
-  }
-}
 
 function PasswordField({
   label,
@@ -266,6 +250,11 @@ export function AuthModal({
         });
         if (signUpError) {
           setError(friendlyAuthError(signUpError.message));
+          return;
+        }
+        if (isDuplicateSignup(data.user)) {
+          setError("That email already has an account. Sign in instead.");
+          setMode("signin");
           return;
         }
         if (!data.session) {

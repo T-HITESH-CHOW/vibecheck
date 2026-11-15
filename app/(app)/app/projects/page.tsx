@@ -44,9 +44,14 @@ export default async function ProjectsPage() {
         title="Applications under assessment"
         description="A project groups the sources, assessments, findings and reports for one application. Multiple sources (URL, GitHub, ZIP) can belong to the same project."
         actions={
-          <Link href="/app/projects/new" className="btn btn-primary h-9 px-3">
-            New project
-          </Link>
+          <>
+            <Link href="/app/scans/new" className="btn btn-outline h-9 px-3">
+              Start assessment
+            </Link>
+            <Link href="/app/projects/new" className="btn btn-primary h-9 px-3">
+              New project
+            </Link>
+          </>
         }
       />
 

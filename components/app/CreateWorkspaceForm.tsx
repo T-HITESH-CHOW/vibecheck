@@ -25,6 +25,19 @@ export function CreateWorkspaceForm() {
           className="h-11 w-full border border-hairline bg-void px-3 font-mono text-[13px] text-fog outline-none placeholder:text-ash focus:border-lavender/60"
         />
       </label>
+      <label className="block">
+        <span className="mono-sm mb-2 block text-ash">
+          Description (optional)
+        </span>
+        <textarea
+          name="description"
+          rows={2}
+          maxLength={500}
+          placeholder="What this workspace is for, and who it belongs to."
+          className="w-full border border-hairline bg-void px-3 py-2 font-mono text-[12px] leading-relaxed text-fog outline-none placeholder:text-ash focus:border-lavender/60"
+        />
+      </label>
+
       <fieldset className="grid gap-2 sm:grid-cols-2">
         <legend className="mono-sm mb-2 text-ash">Type</legend>
         <label className="flex cursor-pointer items-start gap-2 border border-hairline p-3 transition-colors has-[:checked]:border-lavender/60 has-[:checked]:bg-violet/10">
@@ -60,8 +73,8 @@ export function CreateWorkspaceForm() {
         {pending ? "Creating…" : "Create workspace"}
       </button>
       <p className="font-mono text-[10.5px] leading-relaxed text-ash">
-        The creator becomes the owner. Invitations and role changes are handled in
-        Settings once the workspace exists.
+        The creator becomes the owner and the workspace becomes active. Invitations
+        and role changes are handled in Settings once it exists.
       </p>
     </form>
   );

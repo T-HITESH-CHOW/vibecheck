@@ -15,8 +15,10 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from app.api_v2 import router as v2_router
+from app.api_v3 import router as v3_router
 from app.config import settings
 from app.db import SupabaseError
+from app.scanners.health import clear_cache, scanner_status, scanner_statuses
 from app.scanners.registry import availability, version_of
 from app.security import Principal, get_current_user
 from app.service import ScanService
@@ -25,6 +27,7 @@ from app.storage import ArchiveError
 app = FastAPI(title="VibeCheck API", version="1.0.0")
 
 app.include_router(v2_router)
+app.include_router(v3_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -35,11 +38,25 @@ app.add_middleware(
 )
 
 
+class SemgrepOptions(BaseModel):
+    """Validated Semgrep configuration for one assessment."""
+
+    enabled: bool = True
+    depth: Literal["light", "standard", "deep"] = "standard"
+    timeout_seconds: int | None = Field(default=None, ge=15, le=900)
+    exclude: list[str] = Field(default_factory=list, max_length=20)
+    languages: list[str] = Field(default_factory=list, max_length=20)
+
+
 class ScanCreate(BaseModel):
     workspace_id: str = Field(min_length=1, max_length=64)
     project_id: str = Field(min_length=1, max_length=64)
     source_id: str = Field(min_length=1, max_length=64)
     trigger: str = Field(default="manual", pattern=r"^(manual|push|scheduled)$")
+    # Omitted means every registry scanner runs, which is the existing
+    # behaviour. A list selects the checks this assessment is allowed to claim.
+    scanners: list[str] | None = Field(default=None, max_length=10)
+    semgrep: SemgrepOptions | None = None
 
 
 class VerificationCreate(BaseModel):
@@ -56,6 +73,8 @@ class GitHubImportCreate(BaseModel):
     owner: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
     repo: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
     ref: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9._/-]+$")
+    scanners: list[str] | None = Field(default=None, max_length=10)
+    semgrep: SemgrepOptions | None = None
 
 
 class GitHubInstallationCreate(BaseModel):
@@ -113,6 +132,32 @@ async def capabilities() -> dict[str, Any]:
     }
 
 
+@app.get("/v1/scanners")
+async def list_scanners() -> dict[str, Any]:
+    """Installed scanners, their versions and whether each can actually run."""
+    return {"scanners": scanner_statuses()}
+
+
+@app.get("/v1/scanners/{name}")
+async def get_scanner(name: str) -> dict[str, Any]:
+    try:
+        return {"scanner": scanner_status(name)}
+    except KeyError:
+        raise HTTPException(404, f"No scanner named {name!r} is registered.") from None
+
+
+@app.post("/v1/scanners/{name}/probe")
+async def probe_scanner(
+    name: str,
+    principal: Principal = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Fresh health check, including loading the rule set."""
+    if name not in availability():
+        raise HTTPException(404, f"No scanner named {name!r} is registered.")
+    status = scanner_status(name, deep=True, refresh=True)
+    return {"scanner": status, "requested_by": principal.id}
+
+
 @app.post("/v1/sources", status_code=status.HTTP_201_CREATED)
 async def upload_source(
     workspace_id: str = Form(...),
@@ -144,6 +189,8 @@ async def create_scan(
         project_id=body.project_id,
         source_id=body.source_id,
         trigger=body.trigger,
+        scanners=body.scanners,
+        semgrep=body.semgrep.model_dump() if body.semgrep else None,
     )
     return {"scan": scan}
 
@@ -180,6 +227,17 @@ async def cancel_scan(
     service: ScanService = Depends(get_scan_service),
 ) -> dict[str, Any]:
     return {"scan": await service.cancel_scan(principal, scan_id)}
+
+
+@app.get("/v1/workspaces/{workspace_id}/scanners/{name}")
+async def workspace_scanner(
+    workspace_id: str,
+    name: str,
+    principal: Principal = Depends(get_current_user),
+    service: ScanService = Depends(get_scan_service),
+) -> dict[str, Any]:
+    """Scanner capability plus the last real executions in this workspace."""
+    return await service.scanner_report(principal, workspace_id, name)
 
 
 @app.get("/v1/workspaces/{workspace_id}/findings")
@@ -304,6 +362,8 @@ async def import_github_repository(
         owner=body.owner,
         repo=body.repo,
         ref=body.ref,
+        scanners=body.scanners,
+        semgrep=body.semgrep.model_dump() if body.semgrep else None,
     )
 
 

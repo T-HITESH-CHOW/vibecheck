@@ -38,3 +38,9 @@ backend/sources/
 **/*.pyc
 **/.pytest_cache/
 vulnscan-vibecheck-integrated-version/out/
+
+# local dev server log
+.dev.log
+
+# local production-server log
+.start.log

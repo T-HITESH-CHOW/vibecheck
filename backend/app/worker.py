@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import json
 import os
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -21,8 +22,19 @@ from typing import Any
 
 from app.config import settings
 from app.repository import ScanRepository, utcnow
+from app.scanners.adapters.base import ScanOptions
 from app.scanners.engine import run_source_scan
-from app.storage import ArchiveError, cleanup, read_source, safe_extract, work_directory
+from app.storage import (
+    ArchiveError,
+    cleanup,
+    read_source,
+    safe_extract,
+    store_scanner_output,
+    work_directory,
+)
+
+DEFAULT_KINDS = ["native_secrets", "static_checks", "semgrep", "gitleaks", "osv"]
+CANCEL_POLL_SECONDS = 2.0
 
 
 async def run_job(repo: ScanRepository, job: dict[str, Any]) -> None:
@@ -79,14 +91,52 @@ async def run_job(repo: ScanRepository, job: dict[str, Any]) -> None:
             await finalize(repo, scan_id, failed_reason=exc.message)
             return
 
-        kinds = [job["kind"]] if job["kind"] != "all" else [
-            "native_secrets",
-            "static_checks",
-            "semgrep",
-            "gitleaks",
-            "osv",
-        ]
-        output = await asyncio.to_thread(run_source_scan, root, kinds)
+        requested = _requested_config(scan)
+        kinds = _kinds_for(job["kind"], requested)
+        options = _options_for(job["kind"], requested)
+
+        # Cancelling a running scan has to stop the scanner, not just mark a row
+        # on the next poll: a watcher reads the scan status and trips the event
+        # the adapter checks while the subprocess is alive.
+        cancel = threading.Event()
+        stop = asyncio.Event()
+
+        async def watch_cancel() -> None:
+            while not stop.is_set():
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=CANCEL_POLL_SECONDS)
+                    return
+                except asyncio.TimeoutError:
+                    pass
+                fresh = await repo.get_scan(scan_id)
+                if fresh and fresh.get("status") == "cancelled":
+                    cancel.set()
+                    return
+
+        watcher = asyncio.create_task(watch_cancel())
+        try:
+            output = await asyncio.to_thread(run_source_scan, root, kinds, options, cancel)
+        finally:
+            stop.set()
+            watcher.cancel()
+
+        if cancel.is_set():
+            await repo.finish_job(
+                job_id,
+                {
+                    "status": "cancelled",
+                    "finished_at": utcnow(),
+                    "error_message": "Cancelled by a workspace manager.",
+                },
+            )
+            cleanup(str(root))
+            return
+
+        # Raw scanner JSON is kept beside the stored source for audit.
+        for tool_result in output.coverage.tools:
+            payload = output.raw_outputs.get(tool_result.tool)
+            if payload is not None:
+                tool_result.raw_ref = store_scanner_output(scan_id, tool_result.tool, payload)
 
         saved = await repo.save_findings(scan, output.dedupe())
 
@@ -112,13 +162,15 @@ async def run_job(repo: ScanRepository, job: dict[str, Any]) -> None:
 
         duration = int((time.monotonic() - started) * 1000)
         coverage = output.coverage.as_dict()
+        status, detail = _job_outcome(job["kind"], output)
 
         if job["kind"] == "all":
             await repo.finish_job(
                 job_id,
                 {
-                    "status": "completed",
+                    "status": status,
                     "finished_at": utcnow(),
+                    "error_message": None,
                     "output_ref": json.dumps(coverage)[:2000],
                 },
             )
@@ -126,8 +178,9 @@ async def run_job(repo: ScanRepository, job: dict[str, Any]) -> None:
             await repo.finish_job(
                 job_id,
                 {
-                    "status": "completed",
+                    "status": status,
                     "finished_at": utcnow(),
+                    "error_message": None if status in {"completed", "skipped"} else detail[:500],
                     "output_ref": json.dumps(
                         {"tool_runs": coverage.get("tool_runs", []), "duration_ms": duration}
                     )[:2000],
@@ -155,17 +208,26 @@ async def merge_coverage(
 
     merged_scanners = {**(existing.get("scanners") or {}), **(coverage.get("scanners") or {})}
     merged = {
+        **(existing if isinstance(existing, dict) else {}),
         "scanners": merged_scanners,
         "tool_runs": (existing.get("tool_runs") or []) + (coverage.get("tool_runs") or []),
         "technologies": coverage.get("technologies") or existing.get("technologies") or [],
         "limitations": sorted(
             set((existing.get("limitations") or []) + (coverage.get("limitations") or []))
         ),
+        "scanner_versions": {
+            **(existing.get("scanner_versions") or {}),
+            **{run["tool"]: run.get("version") for run in coverage.get("tool_runs") or []},
+        },
     }
 
     await repo.update_scan(
         scan_id,
-        {"coverage": merged, "findings_total": findings},
+        {
+            "coverage": merged,
+            "findings_total": findings,
+            "scanner_versions": merged.get("scanner_versions") or {},
+        },
     )
 
 
@@ -197,6 +259,73 @@ async def finalize(repo: ScanRepository, scan_id: str, *, failed_reason: str | N
                 "completed_at": utcnow(),
             },
         )
+
+
+def _requested_config(scan: dict[str, Any]) -> dict[str, Any]:
+    """Scanner selection and options recorded when the scan was created."""
+    coverage = scan.get("coverage")
+    if isinstance(coverage, str):
+        try:
+            coverage = json.loads(coverage)
+        except json.JSONDecodeError:
+            coverage = None
+    if not isinstance(coverage, dict):
+        return {}
+    requested = coverage.get("requested")
+    return requested if isinstance(requested, dict) else {}
+
+
+def _kinds_for(kind: str, requested: dict[str, Any]) -> list[str]:
+    if kind != "all":
+        return [kind]
+    selected = requested.get("scanners")
+    if isinstance(selected, list) and selected:
+        # Only registry names survive, in a fixed order, so a client cannot
+        # smuggle an arbitrary executable into the run.
+        return [name for name in DEFAULT_KINDS if name in selected]
+    return list(DEFAULT_KINDS)
+
+
+def _options_for(kind: str, requested: dict[str, Any]) -> ScanOptions:
+    raw = requested.get(kind)
+    if not isinstance(raw, dict):
+        return ScanOptions()
+
+    depth = str(raw.get("depth") or "standard")
+    if depth not in {"light", "standard", "deep"}:
+        depth = "standard"
+
+    timeout = raw.get("timeout_seconds")
+    try:
+        timeout_value = int(timeout) if timeout is not None else None
+    except (TypeError, ValueError):
+        timeout_value = None
+
+    exclude = raw.get("exclude")
+    languages = raw.get("languages")
+    return ScanOptions(
+        depth=depth,
+        timeout_seconds=timeout_value,
+        exclude=tuple(str(item)[:120] for item in exclude[:20]) if isinstance(exclude, list) else (),
+        languages=tuple(str(item)[:40] for item in languages[:20]) if isinstance(languages, list) else (),
+    )
+
+
+def _job_outcome(kind: str, output: Any) -> tuple[str, str]:
+    """A job is only completed when the tool it names actually ran."""
+    if kind == "all":
+        return "completed", ""
+    tool = next((item for item in output.coverage.tools if item.tool == kind), None)
+    if tool is None:
+        return "failed", f"No result was recorded for {kind}."
+    mapping = {
+        "ran": "completed",
+        "skipped": "skipped",
+        "failed": "failed",
+        "timeout": "failed",
+        "cancelled": "cancelled",
+    }
+    return mapping.get(tool.status, "failed"), tool.detail
 
 
 async def loop(once: bool = False) -> None:

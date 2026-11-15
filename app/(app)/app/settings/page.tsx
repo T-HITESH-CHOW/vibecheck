@@ -191,7 +191,7 @@ export default async function SettingsPage({
         </form>
       </section>
 
-      <section className="mb-7">
+      <section id="github" className="mb-7 scroll-mt-24">
         <h2 className="mono mb-3 text-ash">GitHub</h2>
         <div className="panel p-5">
           <GitHubConnection

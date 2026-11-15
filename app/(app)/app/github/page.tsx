@@ -93,9 +93,17 @@ export default async function GitHubIntelligencePage() {
         title="Change-aware assessment"
         description="Read-only repository events are verified, stored idempotently and mapped to approved requirements. No event is described as live monitoring until one has actually been received."
         actions={
-          <Link href="/app/integrations" className="btn btn-outline h-9 px-3">
-            Integrations
-          </Link>
+          <>
+            <Link href="/app/settings#github" className="btn btn-primary h-9 px-3">
+              Connect GitHub
+            </Link>
+            <Link href="/app/scans/new" className="btn btn-outline h-9 px-3">
+              Start assessment
+            </Link>
+            <Link href="/app/integrations" className="btn btn-outline h-9 px-3">
+              Integrations
+            </Link>
+          </>
         }
       />
 

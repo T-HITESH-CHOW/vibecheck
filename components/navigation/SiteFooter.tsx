@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { VibeCheckMark } from "@/components/brand/VibeCheckLogo";
-import { primaryNav, secondaryNav } from "@/lib/content";
+import { allNavHrefs } from "@/components/navigation/nav-config";
 
 const columns = [
   {
@@ -106,8 +106,8 @@ export function SiteFooter() {
       </div>
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-void/90 to-transparent" />
       <nav aria-label="Footer" className="sr-only">
-        {[...primaryNav, ...secondaryNav].map((item) => (
-          <Link key={item.href} href={item.href}>
+        {allNavHrefs.map((item, index) => (
+          <Link key={`${item.href}-${item.label}-${index}`} href={item.href}>
             {item.label}
           </Link>
         ))}
