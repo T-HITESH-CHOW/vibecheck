@@ -1,19 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
+import { SUPABASE_ANON_KEY, SUPABASE_URL, supabaseConfigProblem } from "@/lib/env";
+import { safeNextPath } from "@/lib/safe-next";
 
 /** Routes that require a session. Everything else is public — including /scan,
  * which is readable signed out and asks for an account when a scan is started. */
 const PROTECTED_PREFIXES = ["/app", "/invite"];
 
-/** Routes that should bounce an already-signed-in visitor. */
-const AUTH_ROUTES = [
-  "/login",
-  "/register",
-  "/forgot-password",
-  "/reset-password",
-];
+/** Routes that should bounce an already-signed-in visitor.
+ *
+ * /reset-password is deliberately absent: the recovery callback signs the
+ * visitor in first, so bouncing them to /app would make the reset form
+ * unreachable. */
+const AUTH_ROUTES = ["/login", "/register", "/forgot-password"];
 
 /** API routes for the scanner. They answer 401 JSON instead of redirecting. */
 const SCAN_API = "/api/scan";
@@ -55,7 +55,7 @@ export async function updateSession(request: NextRequest) {
   // fails closed — it cannot verify a session, so it refuses to run. Protected
   // pages still redirect with the intended destination, so a later deployment
   // does not change the shape of the journey.
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
+  if (supabaseConfigProblem()) {
     if (isScanApi) return scanApiRequired();
     if (isProtected) return loginRedirect(request, pathname, search);
     return response;
@@ -92,8 +92,10 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (user && AUTH_ROUTES.includes(pathname)) {
+    // A signed-in visitor who followed `?next=/app/projects` continues there
+    // instead of being dropped on the overview.
     const url = request.nextUrl.clone();
-    url.pathname = "/app";
+    url.pathname = safeNextPath(request.nextUrl.searchParams.get("next"));
     url.search = "";
     return NextResponse.redirect(url);
   }

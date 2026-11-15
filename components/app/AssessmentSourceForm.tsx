@@ -2,6 +2,12 @@
 
 import { useState } from "react";
 
+import {
+  DEFAULT_SELECTION,
+  ScanSelectionFields,
+  toScanSelection,
+  type ScanSelectionState,
+} from "@/components/app/ScanSelectionFields";
 import { createApiClient, type ScanRecord } from "@/lib/api/client";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -22,6 +28,7 @@ export function AssessmentSourceForm({ workspaceId, projectId }: Props) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [scan, setScan] = useState<ScanRecord | null>(null);
+  const [selection, setSelection] = useState<ScanSelectionState>(DEFAULT_SELECTION);
 
   const api = () => createApiClient(getSupabaseBrowserClient());
 
@@ -59,6 +66,8 @@ export function AssessmentSourceForm({ workspaceId, projectId }: Props) {
       workspaceId,
       projectId,
       uploaded.data.source.id,
+      "manual",
+      toScanSelection(selection),
     );
     if (created.error) {
       setError(created.error.message);
@@ -101,6 +110,12 @@ export function AssessmentSourceForm({ workspaceId, projectId }: Props) {
           accept=".zip,application/zip"
           onChange={(event) => setFile(event.target.files?.[0] ?? null)}
           className="block w-full cursor-pointer border border-dashed border-hairline bg-void px-3 py-6 font-mono text-[11.5px] text-muted file:mr-3 file:border-0 file:bg-violet/20 file:px-3 file:py-2 file:font-mono file:text-[10px] file:uppercase file:tracking-[0.14em] file:text-lavender"
+        />
+
+        <ScanSelectionFields
+          value={selection}
+          onChange={setSelection}
+          disabled={pending}
         />
 
         <div className="flex items-center gap-3">

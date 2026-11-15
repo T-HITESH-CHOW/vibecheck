@@ -12,6 +12,14 @@ import {
   Submit,
   useAsyncAction,
 } from "@/components/auth/AuthCard";
+import {
+  callbackErrorMessage,
+  friendlyAuthError,
+  isDuplicateSignup,
+  validateEmail,
+  validatePassword,
+} from "@/lib/auth/errors";
+import { supabaseConfigProblem } from "@/lib/env";
 import { safeNextPath } from "@/lib/safe-next";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -21,34 +29,65 @@ function RegisterForm() {
   const next = safeNextPath(params.get("next"));
   const { pending, error, run } = useAsyncAction();
   const [emailSent, setEmailSent] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const configProblem = supabaseConfigProblem();
+  const linkError = callbackErrorMessage(params.get("error"));
+  const shownError = localError ?? error ?? linkError;
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setLocalError(null);
+    setEmailSent(false);
+
+    if (configProblem) {
+      setLocalError(configProblem);
+      return;
+    }
+
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") ?? "").trim();
     const password = String(form.get("password") ?? "");
     const confirm = String(form.get("confirm") ?? "");
 
-    if (password !== confirm) {
-      setEmailSent(false);
-      return void run(async () => "Passwords do not match.");
+    const emailProblem = validateEmail(email);
+    if (emailProblem) {
+      setLocalError(emailProblem);
+      return;
     }
-    if (password.length < 8) {
-      return void run(async () => "Use at least 8 characters.");
+    const passwordProblem = validatePassword(password);
+    if (passwordProblem) {
+      setLocalError(passwordProblem);
+      return;
+    }
+    if (password !== confirm) {
+      setLocalError("Passwords do not match.");
+      return;
     }
 
     await run(async () => {
-      const supabase = getSupabaseBrowserClient();
+      let supabase;
+      try {
+        supabase = getSupabaseBrowserClient();
+      } catch (caught) {
+        return caught instanceof Error ? caught.message : "Authentication is not configured.";
+      }
+
       const { data, error: signUpError } = await supabase.auth.signUp({
         email,
         password,
         options: {
           // The confirmation link returns to the page the visitor was on, not
-          // always the dashboard.
+          // always the dashboard. The callback route also accepts token_hash,
+          // so a link opened on another device still completes.
           emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
         },
       });
-      if (signUpError) return signUpError.message;
+      if (signUpError) return friendlyAuthError(signUpError.message);
+
+      if (isDuplicateSignup(data.user)) {
+        return "That email already has an account. Sign in instead.";
+      }
 
       if (!data.session) {
         // Confirmation is required: the callback route finishes the journey.
@@ -87,7 +126,7 @@ function RegisterForm() {
         </Notice>
       ) : null}
       <form onSubmit={onSubmit} className="space-y-4">
-        {error ? <Alert>{error}</Alert> : null}
+        {shownError ? <Alert>{shownError}</Alert> : null}
         <Field
           label="Email"
           name="email"

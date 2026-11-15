@@ -114,6 +114,45 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+MAX_RAW_OUTPUT_BYTES = 8 * 1024 * 1024
+
+
+def store_scanner_output(scan_id: str, tool: str, payload: dict) -> str | None:
+    """Keep the scanner's raw JSON for audit, bounded and outside any archive.
+
+    The raw document is never parsed to justify a claim; it exists so a finding
+    can be traced back to exactly what the engine emitted. Oversized output is
+    replaced by a descriptor rather than truncated in the middle of a document.
+    """
+    import json
+
+    safe_tool = "".join(c for c in tool if c.isalnum() or c in "_-.")[:40] or "scanner"
+    safe_scan = "".join(c for c in scan_id if c.isalnum() or c in "-_")[:64] or "scan"
+    directory = storage_root() / "raw"
+    directory.mkdir(parents=True, exist_ok=True)
+
+    try:
+        blob = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    except (TypeError, ValueError):
+        blob = b"{}"
+
+    if len(blob) > MAX_RAW_OUTPUT_BYTES:
+        blob = json.dumps(
+            {
+                "truncated": True,
+                "bytes": len(blob),
+                "note": "Raw output exceeded the audit size limit and was not stored in full.",
+            }
+        ).encode("utf-8")
+
+    target = directory / f"{safe_scan}-{safe_tool}.json"
+    try:
+        target.write_bytes(blob)
+    except OSError:
+        return None
+    return str(target)
+
+
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 

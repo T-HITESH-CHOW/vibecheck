@@ -5,32 +5,68 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
 import { Alert, AuthCard, Field, Submit, useAsyncAction } from "@/components/auth/AuthCard";
+import {
+  callbackErrorMessage,
+  friendlyAuthError,
+  validateEmail,
+} from "@/lib/auth/errors";
+import { supabaseConfigProblem } from "@/lib/env";
+import { safeNextPath } from "@/lib/safe-next";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
-  const next = params.get("next") || "/app";
+  // Only an in-app path survives: `?next=//evil.test` would otherwise turn this
+  // form into an open redirect after a successful sign-in.
+  const next = safeNextPath(params.get("next"));
   const { pending, error, run } = useAsyncAction();
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  const configProblem = supabaseConfigProblem();
+  const linkError = callbackErrorMessage(params.get("error"));
+  const shownError = localError ?? error ?? linkError;
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setLocalError(null);
+
+    if (configProblem) {
+      setLocalError(configProblem);
+      return;
+    }
+
     const form = new FormData(event.currentTarget);
-    const email = String(form.get("email") ?? "");
+    const email = String(form.get("email") ?? "").trim();
     const password = String(form.get("password") ?? "");
 
+    const emailProblem = validateEmail(email);
+    if (emailProblem) {
+      setLocalError(emailProblem);
+      return;
+    }
+    if (!password) {
+      setLocalError("Enter your password.");
+      return;
+    }
+
     await run(async () => {
-      const supabase = getSupabaseBrowserClient();
+      let supabase;
+      try {
+        supabase = getSupabaseBrowserClient();
+      } catch (caught) {
+        return caught instanceof Error ? caught.message : "Authentication is not configured.";
+      }
+
       const { error: signInError } = await supabase.auth.signInWithPassword({
         email,
         password,
       });
-      if (signInError) {
-        return signInError.message === "Invalid login credentials"
-          ? "Email or password is incorrect."
-          : signInError.message;
-      }
-      router.replace(next.startsWith("/") ? next : "/app");
+      if (signInError) return friendlyAuthError(signInError.message);
+
+      // The session cookie is written by the Supabase browser client, so a
+      // plain client navigation is enough for the server to see it.
+      router.replace(next);
       router.refresh();
       return null;
     });
@@ -50,7 +86,7 @@ function LoginForm() {
       }
     >
       <form onSubmit={onSubmit} className="space-y-4">
-        {error ? <Alert>{error}</Alert> : null}
+        {shownError ? <Alert>{shownError}</Alert> : null}
         <Field
           label="Email"
           name="email"

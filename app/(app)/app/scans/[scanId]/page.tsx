@@ -5,6 +5,7 @@ import { ReportActions } from "@/components/app/ReportActions";
 import { ScanAnalysisPanel } from "@/components/app/ScanAnalysisPanel";
 import { PageHeader, Pill, SetupNotice } from "@/components/app/ui";
 import { requireSession } from "@/lib/data/context";
+import { formatDuration, stateLabel, stateTone } from "@/lib/scanners/status";
 
 export const metadata = { title: "Assessment" };
 
@@ -133,17 +134,17 @@ export default async function ScanDetailPage({
                 <li key={job.id} className="px-4 py-3">
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-mono text-[11.5px] text-fog">{job.kind}</span>
-                    <Pill
-                      tone={
-                        job.status === "completed"
-                          ? "live"
-                          : job.status === "failed"
-                            ? "danger"
-                            : "muted"
-                      }
-                    >
-                      {job.status}
-                    </Pill>
+                    <span className="flex items-center gap-3">
+                      {job.started_at && job.finished_at ? (
+                        <span className="font-mono text-[10px] text-ash">
+                          {formatDuration(
+                            new Date(job.finished_at).getTime() -
+                              new Date(job.started_at).getTime(),
+                          )}
+                        </span>
+                      ) : null}
+                      <Pill tone={stateTone(job.status)}>{stateLabel(job.status)}</Pill>
+                    </span>
                   </div>
                   {job.error_message ? (
                     <p className="mt-1 font-mono text-[10.5px] text-red-300">
@@ -175,16 +176,8 @@ export default async function ScanDetailPage({
                       </p>
                     ) : null}
                   </div>
-                  <Pill
-                    tone={
-                      info?.status === "ran"
-                        ? "live"
-                        : info?.status === "failed"
-                          ? "danger"
-                          : "muted"
-                    }
-                  >
-                    {info?.status ?? "unknown"}
+                  <Pill tone={stateTone(info?.status)}>
+                    {stateLabel(info?.status)}
                   </Pill>
                 </li>
               ))}

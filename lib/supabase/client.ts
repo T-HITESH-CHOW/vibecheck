@@ -3,7 +3,7 @@
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-import { supabasePublicConfig } from "@/lib/env";
+import { supabaseConfigProblem, supabasePublicConfig } from "@/lib/env";
 
 let client: SupabaseClient | null = null;
 let clientKey = "";
@@ -19,11 +19,13 @@ let clientKey = "";
  * configured in the current environment.
  */
 export function getSupabaseBrowserClient(): SupabaseClient {
+  const problem = supabaseConfigProblem();
   const config = supabasePublicConfig();
 
-  if (!config) {
+  if (problem || !config) {
     throw new Error(
-      "Supabase is not configured for this deployment. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY, or the server-side SUPABASE_URL and SUPABASE_ANON_KEY, then redeploy.",
+      problem ??
+        "Supabase is not configured for this deployment. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY, then redeploy.",
     );
   }
 

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 
 import {
   Alert,
@@ -10,25 +11,48 @@ import {
   Submit,
   useAsyncAction,
 } from "@/components/auth/AuthCard";
+import { friendlyAuthError, validateEmail } from "@/lib/auth/errors";
+import { supabaseConfigProblem } from "@/lib/env";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export default function ForgotPasswordPage() {
   const { pending, error, done, run } = useAsyncAction();
+  const [localError, setLocalError] = useState<string | null>(null);
+  const configProblem = supabaseConfigProblem();
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setLocalError(null);
+
+    if (configProblem) {
+      setLocalError(configProblem);
+      return;
+    }
+
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") ?? "").trim();
 
+    const emailProblem = validateEmail(email);
+    if (emailProblem) {
+      setLocalError(emailProblem);
+      return;
+    }
+
     await run(async () => {
-      const supabase = getSupabaseBrowserClient();
+      let supabase;
+      try {
+        supabase = getSupabaseBrowserClient();
+      } catch (caught) {
+        return caught instanceof Error ? caught.message : "Authentication is not configured.";
+      }
+
       const { error: resetError } = await supabase.auth.resetPasswordForEmail(
         email,
         {
           redirectTo: `${window.location.origin}/auth/callback?next=/reset-password`,
         },
       );
-      return resetError ? resetError.message : null;
+      return resetError ? friendlyAuthError(resetError.message) : null;
     });
   }
 
@@ -50,7 +74,7 @@ export default function ForgotPasswordPage() {
         </Notice>
       ) : null}
       <form onSubmit={onSubmit} className="space-y-4">
-        {error ? <Alert>{error}</Alert> : null}
+        {localError ?? error ? <Alert>{localError ?? error}</Alert> : null}
         <Field
           label="Email"
           name="email"

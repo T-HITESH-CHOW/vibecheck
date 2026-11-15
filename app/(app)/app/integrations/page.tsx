@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ScannerPanel } from "@/components/app/ScannerPanel";
 import { PageHeader, Pill, SetupNotice } from "@/components/app/ui";
 import { requireSession } from "@/lib/data/context";
 import { integrations as marketingIntegrations } from "@/lib/content";
@@ -58,6 +59,10 @@ export default async function IntegrationsPage() {
           );
         })}
       </ul>
+
+      <div className="mt-5">
+        <ScannerPanel workspaceId={workspace.id} />
+      </div>
 
       <div className="mt-5 panel p-5">
         <h2 className="mono mb-2 text-ash">What is actually implemented</h2>

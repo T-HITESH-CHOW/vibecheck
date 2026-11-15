@@ -209,6 +209,46 @@ export interface Capabilities {
   [key: string]: unknown;
 }
 
+export interface ScannerCheck {
+  name: string;
+  status: string;
+  detail?: string;
+}
+
+export interface ScannerRecord {
+  name: string;
+  available: boolean;
+  version: string;
+  healthy: boolean;
+  detail: string;
+  binary_path: string | null;
+  languages: string[];
+  checks: ScannerCheck[];
+  config: Record<string, unknown>;
+}
+
+export interface ScannerRun {
+  scan_id: string | null;
+  job_status: string | null;
+  scan_status: string | null;
+  findings_total: number | null;
+  duration_ms: number | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error_message: string | null;
+}
+
+export type ScanSelection = {
+  scanners?: string[];
+  semgrep?: {
+    enabled: boolean;
+    depth: "light" | "standard" | "deep";
+    timeout_seconds?: number | null;
+    exclude?: string[];
+    languages?: string[];
+  };
+};
+
 export type RequirementSeverity = "critical" | "high" | "medium" | "low";
 
 export interface ContractRequirementInput {
@@ -622,6 +662,7 @@ export function createApiClient(supabase: SupabaseClient) {
       projectId: string,
       sourceId: string,
       trigger: "manual" | "push" | "scheduled" = "manual",
+      selection: ScanSelection = {},
     ) {
       return authed<{ scan: ScanRecord }>("POST", "/v1/scans", {
         body: JSON.stringify({
@@ -629,8 +670,38 @@ export function createApiClient(supabase: SupabaseClient) {
           project_id: projectId,
           source_id: sourceId,
           trigger,
+          ...selection,
         }),
       });
+    },
+
+    async scanners() {
+      return request<{ scanners: ScannerRecord[] }>("GET", "/v1/scanners", {
+        token: null,
+      });
+    },
+
+    async scanner(name: string) {
+      return request<{ scanner: ScannerRecord }>(
+        "GET",
+        `/v1/scanners/${encodeURIComponent(name)}`,
+        { token: null },
+      );
+    },
+
+    async probeScanner(name: string) {
+      return authed<{ scanner: ScannerRecord }>(
+        "POST",
+        `/v1/scanners/${encodeURIComponent(name)}/probe`,
+        { body: JSON.stringify({}) },
+      );
+    },
+
+    async workspaceScanner(workspaceId: string, name: string) {
+      return authed<{ scanner: ScannerRecord; runs: ScannerRun[] }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/scanners/${encodeURIComponent(name)}`,
+      );
     },
 
     async getScan(scanId: string) {
@@ -685,6 +756,7 @@ export function createApiClient(supabase: SupabaseClient) {
       owner: string,
       repo: string,
       ref?: string,
+      selection: ScanSelection = {},
     ) {
       return authed<{ source: SourceRecord; scan: ScanRecord }>(
         "POST",
@@ -695,6 +767,7 @@ export function createApiClient(supabase: SupabaseClient) {
             owner,
             repo,
             ref: ref?.trim() ? ref.trim() : undefined,
+            ...selection,
           }),
         },
       );

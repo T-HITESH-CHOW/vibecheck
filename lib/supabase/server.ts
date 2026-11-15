@@ -4,7 +4,11 @@ import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
+import {
+  SUPABASE_ANON_KEY,
+  SUPABASE_URL,
+  supabaseConfigProblem,
+} from "@/lib/env";
 
 /**
  * Server Supabase client bound to the request's cookies.
@@ -13,6 +17,14 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
  * to row-level security. The service-role key is never used in this module.
  */
 export async function getSupabaseServerClient(): Promise<SupabaseClient> {
+  const problem = supabaseConfigProblem();
+
+  if (problem) {
+    // Failing here with the actual reason beats letting @supabase/ssr throw
+    // "supabaseUrl is required" from deep inside a request handler.
+    throw new Error(`Supabase server client unavailable: ${problem}`);
+  }
+
   const cookieStore = await cookies();
 
   return createServerClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
@@ -36,7 +48,7 @@ export async function getSupabaseServerClient(): Promise<SupabaseClient> {
 
 /** Returns the signed-in user, or null. */
 export async function getUser(): Promise<User | null> {
-  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return null;
+  if (supabaseConfigProblem()) return null;
   const supabase = await getSupabaseServerClient();
   const { data, error } = await supabase.auth.getUser();
   if (error) return null;
