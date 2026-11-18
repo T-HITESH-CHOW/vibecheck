@@ -1,25 +1,25 @@
-import type { NextRequest } from "next/server";
-
-import { updateSession } from "@/lib/supabase/middleware";
-
-export async function middleware(request: NextRequest) {
-  return updateSession(request);
-}
-
-export const config = {
-  matcher: [
-    /*
-     * Refresh sessions on application and auth routes only. Static assets and
-     * the marketing pages skip the middleware entirely.
-     */
-    "/app/:path*",
-    /* Real scans are gated: without this the route runs unauthenticated. */
-    "/api/scan/:path*",
-    "/login",
-    "/register",
-    "/forgot-password",
-    "/reset-password",
-    "/invite/:path*",
-    "/auth/:path*",
-  ],
-};
+import type { NextRequest } from "next/server";
+
+import { updateSession } from "@/lib/supabase/middleware";
+
+export async function middleware(request: NextRequest) {
+  return updateSession(request);
+}
+
+export const config = {
+  matcher: [
+    /*
+     * Refresh sessions on application and auth routes only. Static assets and
+     * the marketing pages skip the middleware entirely.
+     */
+    "/app/:path*",
+    /* Real scans are gated: without this the route runs unauthenticated. */
+    "/api/scan/:path*",
+    "/login",
+    "/register",
+    "/forgot-password",
+    "/reset-password",
+    "/invite/:path*",
+    "/auth/:path*",
+  ],
+};

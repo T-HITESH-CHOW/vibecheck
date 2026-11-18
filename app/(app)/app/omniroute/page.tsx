@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { AiOperationsPanel } from "@/components/omniroute/AiOperationsPanel";
 import { PlanBuilder } from "@/components/omniroute/PlanBuilder";
 import { PageHeader, Pill, SetupNotice } from "@/components/app/ui";
 import { can, requireSession } from "@/lib/data/context";
@@ -61,7 +62,22 @@ type ExecutionRow = {
   created_at: string;
 };
 
-async function probe<T>(path: string): Promise<{ data: T | null; error: string | null }> {
+/**
+ * Reads public backend metadata for the page header cards.
+ *
+ * Two limits matter here. The first request to a cold backend can take several
+ * seconds (the tool registry probes the scanner binaries), and this used to
+ * block the entire route render — the browser sat on the previous page with no
+ * feedback. A short timeout plus a brief shared cache keeps a console
+ * navigation bounded and stops every visit paying the cold start again. None of
+ * these endpoints carries workspace data.
+ */
+const PROBE_TIMEOUT_MS = 3000;
+
+async function probe<T>(
+  path: string,
+  revalidate = 30,
+): Promise<{ data: T | null; error: string | null }> {
   const origin = (
     process.env.BACKEND_PUBLIC_URL ??
     process.env.NEXT_PUBLIC_BACKEND_URL ??
@@ -71,7 +87,10 @@ async function probe<T>(path: string): Promise<{ data: T | null; error: string |
   if (!origin) return { data: null, error: "BACKEND_PUBLIC_URL is not configured." };
 
   try {
-    const response = await fetch(`${origin}${path}`, { cache: "no-store" });
+    const response = await fetch(`${origin}${path}`, {
+      next: { revalidate },
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+    });
     if (!response.ok) return { data: null, error: `${path} returned ${response.status}.` };
     return { data: (await response.json()) as T, error: null };
   } catch {
@@ -83,9 +102,9 @@ export default async function OmniRoutePage() {
   const { supabase, workspace, role } = await requireSession();
   if (!workspace) return null;
 
-  const [health, capabilities, gateway, tools, plansRes, executionsRes, projectsRes, versionsRes, contractsRes] =
+  const [health, capabilities, gateway, tools, plansRes, executionsRes, projectsRes, versionsRes, contractsRes, findingsRes] =
     await Promise.all([
-      probe<Health>("/health"),
+      probe<Health>("/health", 10),
       probe<Capabilities>("/v1/capabilities"),
       probe<GatewayHealth>("/v1/integrations/omniroute"),
       probe<{ tools: ToolRow[] }>("/v1/omniroute/tools"),
@@ -114,6 +133,12 @@ export default async function OmniRoutePage() {
         .order("approved_at", { ascending: false })
         .limit(20),
       supabase.from("security_contracts").select("id, name").eq("workspace_id", workspace.id),
+      supabase
+        .from("findings")
+        .select("id, title, severity")
+        .eq("workspace_id", workspace.id)
+        .order("created_at", { ascending: false })
+        .limit(20),
     ]);
 
   const aiConfigured = health.data?.omniroute === true;
@@ -181,6 +206,18 @@ export default async function OmniRoutePage() {
 
       <div className="mb-6">
         <PlanBuilder workspaceId={workspace.id} projects={projects} versions={versions} />
+      </div>
+
+      <div className="mb-6">
+        <AiOperationsPanel
+          workspaceId={workspace.id}
+          findings={(findingsRes.data ?? []) as unknown as Array<{
+            id: string;
+            title: string;
+            severity: string;
+          }>}
+          canWrite={can(role, "developer")}
+        />
       </div>
 
       <section className="panel mb-5 p-5">

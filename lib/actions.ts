@@ -285,15 +285,26 @@ export async function requestVerificationAction(
   const token = session.session?.access_token;
   if (!token) return;
 
-  await fetch(`${backend}/v1/findings/${encodeURIComponent(findingId)}/verify`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ source_id: sourceId }),
-    cache: "no-store",
-  });
+  try {
+    // Bounded: a stalled backend must not hold the whole server action open.
+    // The page revalidates either way, so the stored state stays authoritative.
+    await fetch(`${backend}/v1/findings/${encodeURIComponent(findingId)}/verify`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ source_id: sourceId }),
+      cache: "no-store",
+      signal:
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(30_000)
+          : undefined,
+    });
+  } catch {
+    // A timeout or transport failure leaves the finding unchanged; the
+    // revalidation below shows the real stored state instead of a fake success.
+  }
 
   revalidatePath(`/app/findings/${findingId}`);
 }

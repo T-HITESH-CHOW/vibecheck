@@ -36,8 +36,18 @@ export default async function DashboardPage() {
 
   const ws = workspace.id;
 
-  const [projectsRes, scansRes, runningRes, reportsRes, openRes] =
-    await Promise.all([
+  // Eight independent reads. They used to run in two waves, so the page waited
+  // for the slowest count before it could even ask for the lists; one wave now.
+  const [
+    projectsRes,
+    scansRes,
+    runningRes,
+    reportsRes,
+    openRes,
+    recentScansRes,
+    topFindingsRes,
+    severityRes,
+  ] = await Promise.all([
       supabase
         .from("projects")
         .select("id", { count: "exact", head: true })
@@ -66,6 +76,24 @@ export default async function DashboardPage() {
           "ready_for_verification",
           "still_present",
         ]),
+      supabase
+        .from("scans")
+        .select("id, status, created_at, findings_total, projects(name)")
+        .eq("workspace_id", workspace.id)
+        .order("created_at", { ascending: false })
+        .limit(5),
+      supabase
+        .from("findings")
+        .select("id, severity, title, status, project_id, created_at")
+        .eq("workspace_id", workspace.id)
+        .in("status", ["open", "triaged", "under_review", "still_present"])
+        .order("created_at", { ascending: false })
+        .limit(6),
+      supabase
+        .from("findings")
+        .select("severity")
+        .eq("workspace_id", workspace.id)
+        .in("status", ["open", "triaged", "under_review", "still_present"]),
     ]);
 
   const projects = { total: projectsRes.count ?? 0 };
@@ -91,27 +119,9 @@ export default async function DashboardPage() {
     );
   }
 
-  const [{ data: recentScans }, { data: topFindings }, { data: severityRows }] =
-    await Promise.all([
-      supabase
-        .from("scans")
-        .select("id, status, created_at, findings_total, projects(name)")
-        .eq("workspace_id", workspace.id)
-        .order("created_at", { ascending: false })
-        .limit(5),
-      supabase
-        .from("findings")
-        .select("id, severity, title, status, project_id, created_at")
-        .eq("workspace_id", workspace.id)
-        .in("status", ["open", "triaged", "under_review", "still_present"])
-        .order("created_at", { ascending: false })
-        .limit(6),
-      supabase
-        .from("findings")
-        .select("severity")
-        .eq("workspace_id", workspace.id)
-        .in("status", ["open", "triaged", "under_review", "still_present"]),
-    ]);
+  const recentScans = recentScansRes.data;
+  const topFindings = topFindingsRes.data;
+  const severityRows = severityRes.data;
 
   const severityCounts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   for (const row of (severityRows ?? []) as Array<{ severity: keyof typeof severityCounts }>) {

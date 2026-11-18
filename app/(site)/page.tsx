@@ -7,6 +7,8 @@ import { StatusChip } from "@/components/ui/StatusChip";
 import { FindingPanel } from "@/components/ui/FindingPanel";
 import { FlowDiagram } from "@/components/sections/FlowDiagram";
 import { EarlyAccessCTA } from "@/components/sections/EarlyAccessCTA";
+import { ProductsShowcase } from "@/components/marketing/ProductsShowcase";
+import { SolutionsShowcase } from "@/components/sections/SolutionsShowcase";
 import { capabilities, integrations, workflowSteps } from "@/lib/content";
 
 const surface = [
@@ -166,11 +168,15 @@ export default function HomePage() {
         </div>
       </section>
 
+      <ProductsShowcase />
+
+      <SolutionsShowcase />
+
       {/* 03 — How it works */}
       <section aria-labelledby="workflow-heading" className="section hair-t">
         <div className="shell">
           <SectionHead
-            index="03"
+            index="05"
             eyebrow="How VibeCheck works"
             title={<span id="workflow-heading">Six steps, and the last one proves it.</span>}
             description="A workflow built around verification rather than a score. Each step states what is automated and what stays in human hands."
@@ -212,7 +218,7 @@ export default function HomePage() {
       <section aria-labelledby="capabilities-heading" className="section hair-t bg-abyss">
         <div className="shell">
           <SectionHead
-            index="04"
+            index="06"
             eyebrow="Platform capabilities"
             title={<span id="capabilities-heading">Eight checks, one readable report.</span>}
             description="Capabilities are grouped by the surface they inspect. Status is stated honestly — the MVP is deliberately narrow."
@@ -255,7 +261,7 @@ export default function HomePage() {
       <section aria-labelledby="integrations-heading" className="section hair-t">
         <div className="shell">
           <SectionHead
-            index="05"
+            index="07"
             eyebrow="Integrations"
             title={<span id="integrations-heading">Where your code already lives.</span>}
             description="VibeCheck is designed to meet a project in the tools it was built in. Nothing below is advertised as a working public integration."
@@ -304,7 +310,7 @@ export default function HomePage() {
       <section aria-labelledby="verification-heading" className="section hair-t bg-abyss">
         <div className="shell">
           <SectionHead
-            index="06"
+            index="08"
             eyebrow="Verification layer · working name"
             title={<span id="verification-heading">A finding is a claim. Verification is the proof.</span>}
             description="Most scanners stop at the report. VibeCheck is designed around a loop: locate the weakness, explain it, propose a fix, then re-test the exact finding and keep the record."
@@ -374,7 +380,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      <EarlyAccessCTA index="07" />
+      <EarlyAccessCTA index="09" />
     </>
   );
 }

@@ -66,8 +66,22 @@ export default async function ScanDetailPage({
   const jobs = (jobData ?? []) as unknown as Job[];
 
   const coverage = scan.coverage as
-    | { scanners?: Record<string, { status?: string; detail?: string }> }
+    | {
+        scanners?: Record<string, { status?: string; detail?: string }>;
+        tool_runs?: Array<{
+          tool: string;
+          status: string;
+          version?: string;
+          findings?: number;
+          duration_ms?: number;
+          detail?: string;
+        }>;
+        scanner_versions?: Record<string, string | null>;
+        partial?: boolean;
+        partial_reason?: string | null;
+      }
     | null;
+  const runs = coverage?.tool_runs ?? [];
 
   return (
     <div>
@@ -110,6 +124,16 @@ export default async function ScanDetailPage({
           </span>
         ) : null}
       </div>
+
+      {coverage?.partial ? (
+        <div className="mb-6 border border-amber-500/30 bg-amber-500/10 p-4">
+          <p className="mono-sm text-amber-200">Partial result</p>
+          <p className="mt-1 font-mono text-[11.5px] leading-relaxed text-amber-100">
+            {coverage.partial_reason ??
+              "Some engines did not complete. Results from the engines that ran are kept; the missing coverage is not evidence of safety."}
+          </p>
+        </div>
+      ) : null}
 
       {scan.error_message ? (
         <div className="mb-6 border border-red-500/30 bg-red-500/10 p-4">
@@ -166,21 +190,29 @@ export default async function ScanDetailPage({
             </div>
           ) : (
             <ul className="panel divide-y divide-hairline">
-              {Object.entries(coverage.scanners).map(([name, info]) => (
-                <li key={name} className="flex items-start justify-between gap-3 px-4 py-2.5">
-                  <div>
-                    <p className="font-mono text-[11.5px] text-fog">{name}</p>
-                    {info?.detail ? (
+              {Object.entries(coverage.scanners).map(([name, info]) => {
+                const run = runs.find((entry) => entry.tool === name);
+                return (
+                  <li key={name} className="flex items-start justify-between gap-3 px-4 py-2.5">
+                    <div>
+                      <p className="font-mono text-[11.5px] text-fog">{name}</p>
                       <p className="mt-0.5 font-mono text-[10px] text-ash">
-                        {info.detail}
+                        {[run?.version && `v${run.version}`, run?.findings != null && `${run.findings} finding(s)`, run?.duration_ms != null && formatDuration(run.duration_ms)]
+                          .filter(Boolean)
+                          .join(" · ") || info?.detail}
                       </p>
-                    ) : null}
-                  </div>
-                  <Pill tone={stateTone(info?.status)}>
-                    {stateLabel(info?.status)}
-                  </Pill>
-                </li>
-              ))}
+                      {run?.detail && run?.detail !== info?.detail ? (
+                        <p className="mt-0.5 font-mono text-[10px] leading-relaxed text-ash">
+                          {run.detail}
+                        </p>
+                      ) : null}
+                    </div>
+                    <Pill tone={stateTone(info?.status)}>
+                      {stateLabel(info?.status)}
+                    </Pill>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

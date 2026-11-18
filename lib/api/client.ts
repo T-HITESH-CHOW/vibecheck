@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { backendOrigin } from "@/lib/backend/origin";
+
 /**
  * Single typed client for the VibeCheck FastAPI backend.
  *
@@ -480,14 +482,6 @@ export interface AutofixDetail {
   approvable: boolean;
 }
 
-function backendOrigin(): string {
-  const raw =
-    process.env.NEXT_PUBLIC_BACKEND_URL ??
-    process.env.BACKEND_PUBLIC_URL ??
-    "";
-  return raw.replace(/\/+$/, "");
-}
-
 async function accessToken(supabase: SupabaseClient): Promise<string | null> {
   const { data, error } = await supabase.auth.getSession();
   if (error) return null;
@@ -505,18 +499,60 @@ function classify(status: number, detail: string | null): ApiError {
   return { kind: "invalid", message: detail ?? `Request failed (${status}).`, status };
 }
 
+/**
+ * Default ceiling for a backend call.
+ *
+ * Without it a stalled backend (cold start, dropped connection, a request the
+ * server never finishes) leaves the browser waiting forever: the button stays
+ * disabled and the user is told nothing. A bounded wait turns that into an
+ * honest error they can retry.
+ */
+const REQUEST_TIMEOUT_MS = 30_000;
+/** Generation/download paths legitimately take longer than a lookup. */
+const LONG_REQUEST_TIMEOUT_MS = 180_000;
+
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") {
+    return undefined;
+  }
+  return AbortSignal.timeout(ms);
+}
+
+function timeoutError(ms: number): ApiError {
+  return {
+    kind: "unavailable",
+    message: `The assessment service did not respond within ${Math.round(
+      ms / 1000,
+    )}s. It may still be starting — try again.`,
+  };
+}
+
+function isTimeout(error: unknown): boolean {
+  return (
+    error instanceof DOMException &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  );
+}
+
 async function request<T>(
   method: string,
   path: string,
-  init: { body?: BodyInit | null; token: string | null; headers?: Record<string, string> },
+  init: {
+    body?: BodyInit | null;
+    token: string | null;
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+  },
 ): Promise<ApiResult<T>> {
-  const origin = backendOrigin();
+  const { origin, problem } = backendOrigin();
   if (!origin) {
     return {
       data: null,
       error: {
         kind: "not_configured",
-        message: "NEXT_PUBLIC_BACKEND_URL is not set, so no assessment service is reachable.",
+        message:
+          problem ??
+          "NEXT_PUBLIC_BACKEND_URL is not set, so no assessment service is reachable.",
       },
     };
   }
@@ -527,6 +563,7 @@ async function request<T>(
     headers["Content-Type"] = "application/json";
   }
 
+  const timeoutMs = init.timeoutMs ?? REQUEST_TIMEOUT_MS;
   let response: Response;
   try {
     response = await fetch(`${origin}${path}`, {
@@ -534,11 +571,14 @@ async function request<T>(
       headers,
       body: init.body ?? undefined,
       cache: "no-store",
+      signal: timeoutSignal(timeoutMs),
     });
-  } catch {
+  } catch (error) {
     return {
       data: null,
-      error: { kind: "network", message: "Could not reach the assessment service." },
+      error: isTimeout(error)
+        ? timeoutError(timeoutMs)
+        : { kind: "network", message: "Could not reach the assessment service." },
     };
   }
 
@@ -572,14 +612,17 @@ async function request<T>(
 async function requestBlob(
   path: string,
   token: string | null,
+  timeoutMs: number = LONG_REQUEST_TIMEOUT_MS,
 ): Promise<ApiResult<{ blob: Blob; filename: string | null }>> {
-  const origin = backendOrigin();
+  const { origin, problem } = backendOrigin();
   if (!origin) {
     return {
       data: null,
       error: {
         kind: "not_configured",
-        message: "NEXT_PUBLIC_BACKEND_URL is not set, so no assessment service is reachable.",
+        message:
+          problem ??
+          "NEXT_PUBLIC_BACKEND_URL is not set, so no assessment service is reachable.",
       },
     };
   }
@@ -589,11 +632,14 @@ async function requestBlob(
     response = await fetch(`${origin}${path}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       cache: "no-store",
+      signal: timeoutSignal(timeoutMs),
     });
-  } catch {
+  } catch (error) {
     return {
       data: null,
-      error: { kind: "network", message: "Could not reach the assessment service." },
+      error: isTimeout(error)
+        ? timeoutError(timeoutMs)
+        : { kind: "network", message: "Could not reach the assessment service." },
     };
   }
 
@@ -623,7 +669,12 @@ export function createApiClient(supabase: SupabaseClient) {
   async function authed<T>(
     method: string,
     path: string,
-    init: { body?: BodyInit | null; headers?: Record<string, string> } = {},
+    init: {
+      body?: BodyInit | null;
+      headers?: Record<string, string>;
+      /** Override the default ceiling for a genuinely long operation. */
+      timeoutMs?: number;
+    } = {},
   ): Promise<ApiResult<T>> {
     let token = await accessToken(supabase);
     let result = await request<T>(method, path, { ...init, token });
@@ -836,7 +887,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<{ run: Record<string, unknown>; result: Record<string, unknown> }>(
         "POST",
         `/v1/workspaces/${encodeURIComponent(workspaceId)}/benchmarks`,
-        { body: JSON.stringify({ corpus_version: corpusVersion }) },
+        { body: JSON.stringify({ corpus_version: corpusVersion }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -844,7 +895,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<AssessmentResult>(
         "POST",
         `/v1/workspaces/${encodeURIComponent(workspaceId)}/url-assessment`,
-        { body: JSON.stringify({ project_id: projectId, source_url: sourceUrl }) },
+        { body: JSON.stringify({ project_id: projectId, source_url: sourceUrl }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -863,7 +914,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<{ report: ReportRecord }>(
         "POST",
         `/v1/scans/${encodeURIComponent(scanId)}/reports`,
-        { body: JSON.stringify({ report_type: reportType, version }) },
+        { body: JSON.stringify({ report_type: reportType, version }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -900,7 +951,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<{ scan: ScanRecord; verification_run: Record<string, unknown> }>(
         "POST",
         `/v1/findings/${encodeURIComponent(findingId)}/verify`,
-        { body: JSON.stringify({ source_id: sourceId }) },
+        { body: JSON.stringify({ source_id: sourceId }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -983,6 +1034,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<{ plan_id: string; status: string; executions: Array<Record<string, unknown>> }>(
         "POST",
         `/v1/plans/${encodeURIComponent(planId)}/execute`,
+        { timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -996,7 +1048,10 @@ export function createApiClient(supabase: SupabaseClient) {
       }>(
         "POST",
         `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/verification/tenant-isolation`,
-        { body: JSON.stringify({ contract_version_id: contractVersionId ?? null }) },
+        {
+          body: JSON.stringify({ contract_version_id: contractVersionId ?? null }),
+          timeoutMs: LONG_REQUEST_TIMEOUT_MS,
+        },
       );
     },
 
@@ -1067,7 +1122,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<ReasoningResult & { session?: Record<string, unknown> }>(
         "POST",
         `/v1/findings/${encodeURIComponent(findingId)}/reasoning`,
-        { body: JSON.stringify({ allow_model: allowModel }) },
+        { body: JSON.stringify({ allow_model: allowModel }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -1087,7 +1142,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<ReasoningResult & { session?: Record<string, unknown> }>(
         "POST",
         `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/reasoning/ask`,
-        { body: JSON.stringify({ question, allow_model: allowModel }) },
+        { body: JSON.stringify({ question, allow_model: allowModel }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -1122,7 +1177,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<AutofixDetail>(
         "POST",
         `/v1/findings/${encodeURIComponent(findingId)}/autofix`,
-        { body: JSON.stringify({ allow_model: allowModel }) },
+        { body: JSON.stringify({ allow_model: allowModel }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -1137,7 +1192,7 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<AutofixDetail>(
         "POST",
         `/v1/autofix/proposals/${encodeURIComponent(proposalId)}/regenerate`,
-        { body: JSON.stringify({ allow_model: allowModel }) },
+        { body: JSON.stringify({ allow_model: allowModel }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
       );
     },
 
@@ -1178,7 +1233,331 @@ export function createApiClient(supabase: SupabaseClient) {
         `/v1/autofix/proposals/${encodeURIComponent(proposalId)}/reconcile`,
       );
     },
+
+    // ------------------------------------------------------------ AI (v4)
+    async aiStatus() {
+      return authed<AiStatus>("GET", "/v1/ai/status");
+    },
+
+    async aiHealth() {
+      return authed<AiHealth>("GET", "/v1/ai/health");
+    },
+
+    async aiJobs(workspaceId: string, limit = 20) {
+      return authed<{ jobs: AiJob[]; limit: number }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/ai-jobs?limit=${limit}`,
+      );
+    },
+
+    async createAiJob(workspaceId: string, findingId: string, task: AiTask) {
+      return authed<{ job: AiJob }>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/findings/${encodeURIComponent(findingId)}/ai-jobs`,
+        { body: JSON.stringify({ task }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+      );
+    },
+
+    async cancelAiJob(jobId: string) {
+      return authed<{ job: AiJob; cancelled: boolean; detail: string }>(
+        "POST",
+        `/v1/ai/jobs/${encodeURIComponent(jobId)}/cancel`,
+      );
+    },
+
+    async aiUsage(workspaceId: string) {
+      return authed<AiUsage>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/ai-usage`,
+      );
+    },
+
+    // ------------------------------------------------ security assessments (v5)
+    async securityAssessments(workspaceId: string, limit = 20) {
+      return authed<{ assessments: SecurityAssessment[]; limit: number }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/security-assessments?limit=${limit}`,
+      );
+    },
+
+    async createSecurityAssessment(workspaceId: string, body: SecurityAssessmentCreate) {
+      return authed<{ assessment: SecurityAssessment; validation: string }>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/security-assessments`,
+        { body: JSON.stringify(body), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+      );
+    },
+
+    async securityAssessment(assessmentId: string) {
+      return authed<SecurityAssessmentDetail>(
+        "GET",
+        `/v1/security-assessments/${encodeURIComponent(assessmentId)}`,
+      );
+    },
+
+    async cancelSecurityAssessment(assessmentId: string) {
+      return authed<{ assessment: SecurityAssessment; cancelled: boolean; detail: string }>(
+        "POST",
+        `/v1/security-assessments/${encodeURIComponent(assessmentId)}/cancel`,
+      );
+    },
+
+    async approveAssessmentValidation(assessmentId: string) {
+      return authed<{ assessment: SecurityAssessment; approved: boolean }>(
+        "POST",
+        `/v1/security-assessments/${encodeURIComponent(assessmentId)}/approve-validation`,
+      );
+    },
+
+    async updateAssessmentItem(
+      assessmentId: string,
+      itemId: string,
+      status: AssessmentItemStatus,
+    ) {
+      return authed<{ item: AssessmentItem }>(
+        "PATCH",
+        `/v1/security-assessments/${encodeURIComponent(assessmentId)}/items/${encodeURIComponent(itemId)}`,
+        { body: JSON.stringify({ status }) },
+      );
+    },
   };
+}
+
+export type AiTask =
+  | "finding_explanation"
+  | "finding_correlation"
+  | "code_review"
+  | "remediation"
+  | "report_generation"
+  | "executive_summary";
+
+export interface AiModelView {
+  provider: string;
+  model: string;
+  key: string;
+  tasks: string[];
+  context_chars: number | null;
+  pricing_known: boolean;
+  latency: string;
+}
+
+export interface AiProviderView {
+  name: string;
+  base_url: string;
+  api_key_set: boolean;
+  timeout_seconds: number;
+  max_retries: number;
+  source: string;
+  models: AiModelView[];
+}
+
+export interface AiRoutingRow {
+  task: string;
+  strategy: string;
+  available: boolean;
+  candidates: Array<{
+    provider: string;
+    model: string;
+    key: string;
+    reason: string;
+    latency: string;
+    pricing_known: boolean;
+  }>;
+  skipped: Array<{ model: string; reason: string }>;
+  problems: string[];
+}
+
+export interface AiStatus {
+  registry: {
+    configured: boolean;
+    providers: AiProviderView[];
+    models: AiModelView[];
+    tasks: Array<{ id: string; title: string }>;
+    problems: string[];
+  };
+  routing: { configured: boolean; tasks: AiRoutingRow[]; problems: string[] };
+}
+
+export interface AiHealth {
+  providers: Array<{
+    provider: string;
+    configured: boolean;
+    reachable: boolean | null;
+    models: string[];
+    declared_not_served?: string[];
+    served_not_declared?: string[];
+    detail: string | null;
+  }>;
+  problems: string[];
+}
+
+export interface AiJob {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  finding_id: string;
+  task: string;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled";
+  attempts: number | null;
+  provider: string | null;
+  model: string | null;
+  latency_ms: number | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  cost_usd: number | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  result: Record<string, unknown> | null;
+  routing: Record<string, unknown> | null;
+  attempts_log: Array<Record<string, unknown>> | null;
+}
+
+export interface AiUsage {
+  workspace_id: string;
+  totals: {
+    jobs: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    cost_usd: number | null;
+    cost_known: boolean;
+    latency_ms_avg: number | null;
+  };
+  by_model: Array<{
+    provider: string;
+    model: string;
+    jobs: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    cost_usd: number;
+    latency_ms_avg: number;
+  }>;
+  cost_note: string;
+}
+
+export type AssessmentItemStatus = "open" | "accepted" | "dismissed" | "verified" | "remediated";
+
+export type AssessmentClassification =
+  | "scanner_confirmed"
+  | "independently_verified"
+  | "ai_hypothesis"
+  | "needs_human_verification"
+  | "remediated";
+
+export interface AssessmentScope {
+  targets: string[];
+  allowed_paths: string[];
+  max_requests: number;
+  timeout_seconds: number;
+  request_validation?: boolean;
+  approved?: boolean;
+}
+
+export interface AssessmentAuthorization {
+  statement?: string;
+  confirmed?: boolean;
+  confirmed_by?: string | null;
+  approved?: boolean;
+  approved_by?: string | null;
+}
+
+export interface SecurityAssessment {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  source_id: string | null;
+  title: string;
+  status: "queued" | "awaiting_approval" | "running" | "completed" | "failed" | "cancelled";
+  ai_enabled: boolean;
+  scope: AssessmentScope;
+  authorization: AssessmentAuthorization;
+  progress: { stage?: string; percent?: number; files?: number; items?: number } | null;
+  summary: {
+    profile?: {
+      source_kind?: string;
+      file_count?: number;
+      languages?: Record<string, number>;
+      frameworks?: Array<{ id: string; name: string; version: string | null }>;
+      categories?: Array<{
+        key: string;
+        title: string;
+        question: string;
+        match_count: number;
+        status: string;
+        review_files: string[];
+      }>;
+      limitations?: string[];
+    };
+    counts?: Record<string, number>;
+    ai?: {
+      status: string;
+      completed?: number;
+      skipped?: number;
+      failed?: number;
+      items?: number;
+      reasons?: Array<{ category: string; reason?: string | null }>;
+      calls?: Array<Record<string, unknown>>;
+    };
+    validation?: { status: string; reason?: string | null; requests?: number; refused?: number };
+    findings_considered?: number;
+    note?: string;
+  } | null;
+  error_message: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface AssessmentItem {
+  id: string;
+  assessment_id: string;
+  category: string;
+  kind: string;
+  classification: AssessmentClassification;
+  verification: string | null;
+  title: string;
+  detail: string | null;
+  confidence: string | null;
+  severity: string | null;
+  evidence_refs: string[];
+  file_refs: string[];
+  finding_refs: string[];
+  remediation: string | null;
+  status: AssessmentItemStatus;
+  created_at: string;
+}
+
+export interface AssessmentValidation {
+  id: string;
+  method: string;
+  url: string;
+  status_code: number | null;
+  allowed: boolean;
+  reason: string | null;
+  created_at: string;
+}
+
+export interface SecurityAssessmentDetail {
+  assessment: SecurityAssessment;
+  items: AssessmentItem[];
+  validations: AssessmentValidation[];
+  classification_note: string;
+}
+
+export interface SecurityAssessmentCreate {
+  project_id: string;
+  source_id?: string | null;
+  title?: string;
+  ai_enabled?: boolean;
+  request_validation?: boolean;
+  scope?: {
+    targets: string[];
+    allowed_paths: string[];
+    max_requests: number;
+    timeout_seconds: number;
+  };
+  authorization?: { statement: string; confirmed: boolean; confirmed_by?: string | null };
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;

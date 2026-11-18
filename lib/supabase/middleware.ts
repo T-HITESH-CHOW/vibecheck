@@ -1,11 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 
+import { USER_EMAIL_HEADER, USER_ID_HEADER } from "@/lib/auth/headers";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabaseConfigProblem } from "@/lib/env";
 import { safeNextPath } from "@/lib/safe-next";
 
 /** Routes that require a session. Everything else is public — including /scan,
- * which is readable signed out and asks for an account when a scan is started. */
+ * which is readable signed out and asks for an account when a scan starts. */
 const PROTECTED_PREFIXES = ["/app", "/invite"];
 
 /** Routes that should bounce an already-signed-in visitor.
@@ -17,6 +18,10 @@ const AUTH_ROUTES = ["/login", "/register", "/forgot-password"];
 
 /** API routes for the scanner. They answer 401 JSON instead of redirecting. */
 const SCAN_API = "/api/scan";
+
+// The identity headers are always deleted from the inbound request first: they
+// are only trustworthy when this middleware writes them, so a client-supplied
+// value can never be mistaken for a verified one.
 
 function matchesPrefix(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
@@ -45,7 +50,11 @@ function scanApiRequired(): NextResponse {
 }
 
 export async function updateSession(request: NextRequest) {
-  let response = NextResponse.next({ request });
+  const headers = new Headers(request.headers);
+  headers.delete(USER_ID_HEADER);
+  headers.delete(USER_EMAIL_HEADER);
+
+  let response = NextResponse.next({ request: { headers } });
 
   const { pathname, search } = request.nextUrl;
   const isScanApi = matchesPrefix(pathname, SCAN_API);
@@ -69,8 +78,9 @@ export async function updateSession(request: NextRequest) {
       setAll(cookiesToSet) {
         for (const { name, value } of cookiesToSet) {
           request.cookies.set(name, value);
+          headers.set("cookie", request.headers.get("cookie") ?? "");
         }
-        response = NextResponse.next({ request });
+        response = NextResponse.next({ request: { headers } });
         for (const { name, value, options } of cookiesToSet) {
           response.cookies.set(name, value, options);
         }
@@ -98,6 +108,20 @@ export async function updateSession(request: NextRequest) {
     url.pathname = safeNextPath(request.nextUrl.searchParams.get("next"));
     url.search = "";
     return NextResponse.redirect(url);
+  }
+
+  if (user) {
+    // The identity is already verified against the auth server above. Handing it
+    // to the server components removes a second `auth.getUser()` round trip from
+    // every console navigation without trusting anything the browser sent.
+    headers.set(USER_ID_HEADER, user.id);
+    headers.set(USER_EMAIL_HEADER, user.email ?? "");
+    const refreshed = NextResponse.next({ request: { headers } });
+    // Preserve any cookies Supabase rotated during the check.
+    for (const cookie of response.cookies.getAll()) {
+      refreshed.cookies.set(cookie);
+    }
+    return refreshed;
   }
 
   return response;

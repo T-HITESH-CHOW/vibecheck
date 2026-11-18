@@ -42,11 +42,18 @@ async function probe(): Promise<{ data: GitHubStatus | null; error: string | nul
   ).replace(/\/+$/, "");
   if (!origin) return { data: null, error: "BACKEND_PUBLIC_URL is not configured." };
   try {
-    const response = await fetch(`${origin}/v1/integrations/github`, { cache: "no-store" });
+    // This is public capability metadata, not workspace data, so a short-lived
+    // cache is safe and stops every visit paying the backend's cold start.
+    const response = await fetch(`${origin}/v1/integrations/github`, {
+      next: { revalidate: 30 },
+      signal: AbortSignal.timeout(2500),
+    });
     if (!response.ok) return { data: null, error: `Status endpoint returned ${response.status}.` };
     return { data: (await response.json()) as GitHubStatus, error: null };
   } catch {
-    return { data: null, error: `Could not reach ${origin}.` };
+    // A slow or unreachable backend degrades to "status unknown" instead of
+    // holding the whole page render open.
+    return { data: null, error: `Status check timed out or could not reach ${origin}.` };
   }
 }
 

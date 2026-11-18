@@ -7,6 +7,7 @@ control flow.
 
 from __future__ import annotations
 
+import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from app.scanners.adapters.base import ScanOptions
 from app.scanners.health import adapter_for
 from app.scanners.types import ScanCoverage, ScanOutput, ToolResult
 
-EXTERNAL_KINDS = ("semgrep", "gitleaks", "osv")
+EXTERNAL_KINDS = ("semgrep", "gitleaks", "osv", "trivy", "checkov", "syft")
 
 # Limits on what one run may claim: a scanner that did not run is recorded as
 # skipped and repeated in the limitations, never counted as a clean result.
@@ -36,12 +37,28 @@ TECHNOLOGY_MARKERS = {
 }
 
 
+SKIP_DIRECTORIES = {"node_modules", ".git", "vendor", "dist", "build", ".next"}
+
+
 def detect_technologies(root: Path) -> list[str]:
+    """Marker files found anywhere under *root*, in one pass.
+
+    This used to glob the whole tree once per marker (twelve walks for a large
+    repository). One walk that stops at vendored directories is equivalent and
+    orders of magnitude cheaper.
+    """
     found: list[str] = []
-    for filename, label in TECHNOLOGY_MARKERS.items():
-        if any(root.glob(f"**/{filename}")):
-            if label not in found:
+    seen: set[str] = set()
+    for directory, subdirs, filenames in os.walk(root):
+        subdirs[:] = [
+            name for name in subdirs if name not in SKIP_DIRECTORIES
+        ]
+        for filename in filenames:
+            label = TECHNOLOGY_MARKERS.get(filename)
+            if label and label not in seen:
+                seen.add(label)
                 found.append(label)
+        del directory
     return found
 
 
@@ -127,6 +144,21 @@ def run_source_scan(
         output.coverage.limitations.append(
             "Checks that ran: " + ", ".join(sorted(ran)) + "."
         )
+
+    # A run where some engines executed and others failed is PARTIAL, not clean
+    # and not failed: the successful results are kept and the gap is explicit.
+    broken = [t.tool for t in output.coverage.tools if t.status in {"failed", "timeout"}]
+    if ran and broken:
+        output.coverage.partial = True
+        output.coverage.partial_reason = (
+            "These engines did not complete: "
+            + ", ".join(sorted(broken))
+            + ". Results from the engines that ran are kept; the gap is not evidence of safety."
+        )
+        output.coverage.limitations.append(output.coverage.partial_reason)
+    elif not ran and output.coverage.tools:
+        output.coverage.partial = False
+        output.coverage.partial_reason = "No engine completed, so this run produced no scanner evidence."
 
     output.coverage.limitations.append(
         "Static observations describe code patterns. Impact requires reachability review "

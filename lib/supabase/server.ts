@@ -2,6 +2,7 @@ import "server-only";
 
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { cache } from "react";
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 
 import {
@@ -15,8 +16,13 @@ import {
  *
  * Uses the anon key plus the user's session, so every query is still subject
  * to row-level security. The service-role key is never used in this module.
+ *
+ * Wrapped in React `cache()`: a layout and its page render inside the same
+ * request, and creating one client per call also re-read the whole cookie jar
+ * every time. One client per request is enough and keeps the session bound to
+ * the same cookie snapshot.
  */
-export async function getSupabaseServerClient(): Promise<SupabaseClient> {
+export const getSupabaseServerClient = cache(async (): Promise<SupabaseClient> => {
   const problem = supabaseConfigProblem();
 
   if (problem) {
@@ -44,13 +50,19 @@ export async function getSupabaseServerClient(): Promise<SupabaseClient> {
       },
     },
   });
-}
+});
 
-/** Returns the signed-in user, or null. */
-export async function getUser(): Promise<User | null> {
+/**
+ * Returns the signed-in user, or null.
+ *
+ * `auth.getUser()` round-trips to the auth server, so it is cached per request:
+ * the console layout and the page inside it both need the same answer, and
+ * asking twice doubled the cost of every navigation.
+ */
+export const getUser = cache(async (): Promise<User | null> => {
   if (supabaseConfigProblem()) return null;
   const supabase = await getSupabaseServerClient();
   const { data, error } = await supabase.auth.getUser();
   if (error) return null;
   return data.user ?? null;
-}
+});

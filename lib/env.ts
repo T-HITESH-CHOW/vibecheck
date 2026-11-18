@@ -52,7 +52,11 @@ export type SupabasePublicConfig = { url: string; key: string };
  */
 declare global {
   interface Window {
-    __VIBECHECK_PUBLIC__?: { supabaseUrl?: string; supabaseAnonKey?: string };
+    __VIBECHECK_PUBLIC__?: {
+      supabaseUrl?: string;
+      supabaseAnonKey?: string;
+      backendUrl?: string;
+    };
   }
 }
 

@@ -21,6 +21,9 @@ ALLOWED_KINDS = (
     "semgrep",
     "gitleaks",
     "osv",
+    "trivy",
+    "checkov",
+    "syft",
 )
 
 
@@ -142,6 +145,29 @@ TOOLS: dict[str, ToolSpec] = {
         binary="osv-scanner",
         timeout_seconds=240,
         build_argv=_osv_argv,
+    ),
+    # Adapters build their own argv (see app.scanners.adapters.external_tools),
+    # so these entries declare availability and the time budget only.
+    "trivy": ToolSpec(
+        name="trivy",
+        purpose="IaC misconfiguration and secret scanning (pinned 0.76.2).",
+        binary="trivy",
+        timeout_seconds=240,
+        build_argv=None,
+    ),
+    "checkov": ToolSpec(
+        name="checkov",
+        purpose="Infrastructure-as-code policy checks (pinned 3.4.5).",
+        binary="checkov",
+        timeout_seconds=240,
+        build_argv=None,
+    ),
+    "syft": ToolSpec(
+        name="syft",
+        purpose="SBOM and component inventory (pinned 1.57.1).",
+        binary="syft",
+        timeout_seconds=180,
+        build_argv=None,
     ),
 }
 

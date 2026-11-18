@@ -37,14 +37,26 @@ type FindingRow = {
   projects: { name: string } | { name: string }[] | null;
 };
 
+const PAGE_SIZE = 50;
+
 export default async function FindingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ severity?: string; status?: string; projectId?: string }>;
+  searchParams: Promise<{
+    severity?: string;
+    status?: string;
+    projectId?: string;
+    page?: string;
+  }>;
 }) {
-  const { severity, status, projectId } = await searchParams;
+  const { severity, status, projectId, page: pageParam } = await searchParams;
   const { supabase, workspace } = await requireSession();
   if (!workspace) return null;
+
+  // Paging matters for real workspaces: a scanner can store hundreds of
+  // findings, and fetching all of them made the page slow and the payload big.
+  const page = Math.max(0, Number.parseInt(pageParam ?? "0", 10) || 0);
+  const from = page * PAGE_SIZE;
 
   let query = supabase
     .from("findings")
@@ -54,7 +66,7 @@ export default async function FindingsPage({
     )
     .eq("workspace_id", workspace.id)
     .order("created_at", { ascending: false })
-    .limit(200);
+    .range(from, from + PAGE_SIZE - 1);
 
   if (severity && SEVERITIES.includes(severity as (typeof SEVERITIES)[number])) {
     query = query.eq("severity", severity);
@@ -62,16 +74,31 @@ export default async function FindingsPage({
   if (status) query = query.eq("status", status);
   if (projectId) query = query.eq("project_id", projectId);
 
-  const { data, error, count } = await query;
+  // The rows and the filter's project list are independent; awaiting them in
+  // sequence added a full round trip to every filter click.
+  const [{ data, error, count }, { data: projectData }] = await Promise.all([
+    query,
+    supabase
+      .from("projects")
+      .select("id, name")
+      .eq("workspace_id", workspace.id)
+      .order("name", { ascending: true }),
+  ]);
   const findings = (data ?? []) as unknown as FindingRow[];
 
-  const { data: projectData } = await supabase
-    .from("projects")
-    .select("id, name")
-    .eq("workspace_id", workspace.id)
-    .order("name", { ascending: true });
-
   const projects = (projectData ?? []) as unknown as Array<{ id: string; name: string }>;
+  const total = count ?? findings.length;
+  const hasNext = from + findings.length < total;
+
+  const pageHref = (nextPage: number) => {
+    const params = new URLSearchParams();
+    if (severity) params.set("severity", severity);
+    if (status) params.set("status", status);
+    if (projectId) params.set("projectId", projectId);
+    if (nextPage > 0) params.set("page", String(nextPage));
+    const qs = params.toString();
+    return `/app/findings${qs ? `?${qs}` : ""}`;
+  };
 
   const buildHref = (nextSeverity: string) => {
     const params = new URLSearchParams();
@@ -241,10 +268,26 @@ export default async function FindingsPage({
               );
             })}
           </DataTable>
-          <p className="mt-3 font-mono text-[10.5px] text-ash">
-            {count ?? findings.length} matching rows
-            {OPEN_STATES.length ? " · open-state filter available above" : ""}
-          </p>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 font-mono text-[10.5px] text-ash">
+            <p>
+              Showing {from + 1}–{from + findings.length} of {total} matching rows
+              {OPEN_STATES.length ? " · open-state filter available above" : ""}
+            </p>
+            {page > 0 || hasNext ? (
+              <div className="flex items-center gap-3">
+                {page > 0 ? (
+                  <Link href={pageHref(page - 1)} className="text-lavender hover:text-fog">
+                    ← Previous
+                  </Link>
+                ) : null}
+                {hasNext ? (
+                  <Link href={pageHref(page + 1)} className="text-lavender hover:text-fog">
+                    Next →
+                  </Link>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         </>
       )}
     </div>

@@ -20,6 +20,9 @@ import traceback
 from pathlib import Path
 from typing import Any
 
+from app.ai.jobs import AiJobRepository, process_pending
+from app.assistant.runner import process_pending as process_assessments
+from app.assistant.store import AssessmentRepository
 from app.config import settings
 from app.repository import ScanRepository, utcnow
 from app.scanners.adapters.base import ScanOptions
@@ -35,6 +38,9 @@ from app.storage import (
 
 DEFAULT_KINDS = ["native_secrets", "static_checks", "semgrep", "gitleaks", "osv"]
 CANCEL_POLL_SECONDS = 2.0
+
+ai_repo = AiJobRepository()
+assessment_repo = AssessmentRepository()
 
 
 async def run_job(repo: ScanRepository, job: dict[str, Any]) -> None:
@@ -328,6 +334,30 @@ def _job_outcome(kind: str, output: Any) -> tuple[str, str]:
     return mapping.get(tool.status, "failed"), tool.detail
 
 
+async def run_ai_jobs() -> None:
+    """Drain queued AI analyses in this same worker process.
+
+    AI work is claimed after scanner work and never blocks it: a slow or
+    unreachable model provider only affects its own job rows.
+    """
+    try:
+        await process_pending(ai_repo, worker_id=settings.worker_id)
+    except Exception:  # noqa: BLE001 - a missing AI table must not stop scanning
+        traceback.print_exc()
+
+
+async def run_assessments() -> None:
+    """Drain queued AI security assessments.
+
+    Same process and queue discipline as scanners and AI jobs: sources are read
+    from storage and a provider failure only fails its own assessment row.
+    """
+    try:
+        await process_assessments(assessment_repo, worker_id=settings.worker_id)
+    except Exception:  # noqa: BLE001 - a missing table must not stop scanning
+        traceback.print_exc()
+
+
 async def loop(once: bool = False) -> None:
     repo = ScanRepository()
     while True:
@@ -350,6 +380,9 @@ async def loop(once: bool = False) -> None:
             await asyncio.gather(
                 *(finalize(repo, job["scan_id"]) for job in jobs), return_exceptions=True
             )
+
+        await run_ai_jobs()
+        await run_assessments()
 
         if once:
             return

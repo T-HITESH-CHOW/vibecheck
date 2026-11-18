@@ -1,5 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import {
+  frontendGitHubProblem,
+  githubBackendOrigin,
+} from "@/lib/github-config";
 import { githubStateConfigured, signGitHubState } from "@/lib/github-state";
 import { getSupabaseServerClient, getUser } from "@/lib/supabase/server";
 
@@ -29,6 +33,36 @@ export async function GET(request: NextRequest) {
 
   if (!workspaceId) {
     return NextResponse.redirect(new URL("/app/settings?github=workspace_missing", url.origin));
+  }
+
+  // Do not send anyone to GitHub unless the return trip can actually store the
+  // installation: the backend is what verifies it with GitHub and persists it.
+  const backendOrigin = githubBackendOrigin();
+  if (!backendOrigin) {
+    return NextResponse.redirect(new URL("/app/settings?github=backend_unconfigured", url.origin));
+  }
+  if (frontendGitHubProblem() === null) {
+    try {
+      const probe = await fetch(`${backendOrigin}/v1/integrations/github`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(2500),
+      });
+      if (!probe.ok) {
+        return NextResponse.redirect(
+          new URL("/app/settings?github=app_unconfigured", url.origin),
+        );
+      }
+      const status = (await probe.json()) as { configured?: boolean };
+      if (!status.configured) {
+        return NextResponse.redirect(
+          new URL("/app/settings?github=app_unconfigured", url.origin),
+        );
+      }
+    } catch {
+      return NextResponse.redirect(
+        new URL("/app/settings?github=backend_unreachable", url.origin),
+      );
+    }
   }
 
   const supabase = await getSupabaseServerClient();
