@@ -18,6 +18,7 @@ from app.api_v2 import router as v2_router
 from app.api_v3 import router as v3_router
 from app.api_v4 import router as v4_router
 from app.api_v5 import router as v5_router
+from app.api_v6 import router as v6_router
 from app.config import settings
 from app.db import SupabaseError, close_client
 from app.observability import TimingMiddleware
@@ -64,6 +65,7 @@ app.include_router(v2_router)
 app.include_router(v3_router)
 app.include_router(v4_router)
 app.include_router(v5_router)
+app.include_router(v6_router)
 
 app.add_middleware(TimingMiddleware)
 

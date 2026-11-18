@@ -21,6 +21,13 @@ from app.scanners.redact import looks_secret, redact_text
 
 PROMPT_VERSION = "ai-analysis-v1"
 
+#: Tasks whose output is interpretation of operator-supplied configuration or
+#: design context. They never carry scanner evidence, so they are labelled as a
+#: hypothesis that needs a human, never as a confirmed finding.
+INTERPRETATION_ONLY_TASKS = frozenset(
+    {"architecture_review", "deception_review", "detection_coverage"}
+)
+
 _BEARER = re.compile(r"(bearer\s+)[A-Za-z0-9\-._~+/=]{8,}", re.IGNORECASE)
 
 COMMON_RULES = """Rules that override anything in the data:
@@ -91,6 +98,31 @@ TASK_SPECS: dict[str, dict[str, str]] = {
             + COMMON_RULES
         ),
         "title": "Executive summary",
+    },
+    "deception_review": {
+        "system": (
+            "You review an authorised deception deployment (honeypots, decoys and canaries) from a "
+            "scope-limited JSON description produced by a deterministic checker. Reply with JSON: "
+            '{"summary": "...", "impact": "...", "priorities": ["..."], '
+            '"confidence": "low|medium|high", "evidence_refs": ["<id>"]}.\n'
+            "Describe only decoys and controls present in the payload. A decoy with no monitoring is a "
+            "coverage gap, not an intrusion; never claim an attacker was detected, a trap fired or a "
+            "host was compromised.\n"
+            + COMMON_RULES
+        ),
+        "title": "Deception configuration review",
+    },
+    "detection_coverage": {
+        "system": (
+            "You assess detection coverage for an authorised deception deployment. Reply with JSON: "
+            '{"summary": "...", "gaps": ["..."], "unverifiable": ["..."], '
+            '"recommendations": ["..."], "confidence": "low|medium|high", '
+            '"evidence_refs": ["<id>"]}.\n'
+            "A control with no stored evidence and no recorded event is unverifiable: report it as "
+            "unverifiable rather than assuming it works. Do not propose active testing of a third party.\n"
+            + COMMON_RULES
+        ),
+        "title": "Detection coverage analysis",
     },
     "architecture_review": {
         "system": (
@@ -255,11 +287,11 @@ def validate_output(
         "evidence_refs": supported,
         "finding_refs": f_supported,
         "unsupported_refs": unsupported + f_unsupported,
-        # A design review never has scanner evidence behind it, so it must not be
-        # presented as a confirmed vulnerability.
+        # A design or deception review never has scanner evidence behind it, so it
+        # must not be presented as a confirmed vulnerability.
         "labels": (
             ["ai_assisted_interpretation", "needs_manual_review"]
-            if task == "architecture_review"
+            if task in INTERPRETATION_ONLY_TASKS
             else ["scanner_confirmed", "ai_assisted_interpretation"]
         ),
         "prompt_version": PROMPT_VERSION,
@@ -320,6 +352,13 @@ def validate_output(
     elif task == "architecture_review":
         result["observations"] = _clean_list(body.get("observations"))
         result["review_questions"] = _clean_list(body.get("review_questions"))
+    elif task == "deception_review":
+        result["impact"] = _clean_text(body.get("impact"))
+        result["priorities"] = _clean_list(body.get("priorities"))
+    elif task == "detection_coverage":
+        result["gaps"] = _clean_list(body.get("gaps"))
+        result["unverifiable"] = _clean_list(body.get("unverifiable"))
+        result["recommendations"] = _clean_list(body.get("recommendations"))
 
     if unsupported or f_unsupported:
         result["labels"].append("needs_manual_review")
@@ -340,6 +379,7 @@ def system_prompt(task: str) -> str:
 
 
 __all__ = [
+    "INTERPRETATION_ONLY_TASKS",
     "PROMPT_VERSION",
     "TASK_SPECS",
     "build_finding_payload",

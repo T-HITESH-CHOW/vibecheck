@@ -1320,7 +1320,154 @@ export function createApiClient(supabase: SupabaseClient) {
         { body: JSON.stringify({ status }) },
       );
     },
+
+    // ------------------------------------------- AI deception security (v6)
+    async deceptionStatus() {
+      return authed<DeceptionStatus>("GET", "/v1/ai/deception/status");
+    },
+
+    async deceptionAssessments(workspaceId: string, limit = 20) {
+      return authed<{ assessments: DeceptionAssessment[]; limit: number }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/deception-assessments?limit=${limit}`,
+      );
+    },
+
+    async createDeceptionAssessment(workspaceId: string, body: DeceptionCreateBody) {
+      return authed<DeceptionDetail>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/deception-assessments`,
+        { body: JSON.stringify(body), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+      );
+    },
+
+    async deceptionAssessment(assessmentId: string) {
+      return authed<DeceptionDetail>(
+        "GET",
+        `/v1/deception-assessments/${encodeURIComponent(assessmentId)}`,
+      );
+    },
+
+    async analyseDeceptionAssessment(assessmentId: string) {
+      return authed<DeceptionDetail>(
+        "POST",
+        `/v1/deception-assessments/${encodeURIComponent(assessmentId)}/analyse`,
+        { timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+      );
+    },
+
+    async updateDeceptionItem(
+      assessmentId: string,
+      itemId: string,
+      status: AssessmentItemStatus,
+    ) {
+      return authed<{ item: DeceptionItem }>(
+        "PATCH",
+        `/v1/deception-assessments/${encodeURIComponent(assessmentId)}/items/${encodeURIComponent(itemId)}`,
+        { body: JSON.stringify({ status }) },
+      );
+    },
   };
+}
+
+export type DeceptionItemOrigin = "deterministic" | "ai";
+
+export interface DeceptionCoverage {
+  decoys: number;
+  decoys_monitored: number;
+  decoys_unmonitored: number;
+  controls: number;
+  controls_with_evidence: number;
+  controls_with_events: number;
+  events: number;
+  gap_items: number;
+  gaps_by_category: Record<string, number>;
+  gaps_by_severity: Record<string, number>;
+  verified: boolean;
+  note: string;
+}
+
+export interface DeceptionAssessment {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  title: string;
+  status: "reviewed" | "analysing" | "completed" | "failed" | "cancelled";
+  environment: string | null;
+  scope: Record<string, unknown> | null;
+  authorization: Record<string, unknown> | null;
+  coverage: DeceptionCoverage | null;
+  error_message: string | null;
+  requested_by: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface DeceptionItem {
+  id: string;
+  assessment_id: string;
+  workspace_id: string;
+  origin: DeceptionItemOrigin;
+  category: string;
+  kind: string;
+  classification: string;
+  verification: string | null;
+  title: string;
+  detail: string | null;
+  confidence: string | null;
+  severity: string | null;
+  evidence_refs: string[] | null;
+  remediation: string | null;
+  status: AssessmentItemStatus;
+  created_at: string;
+}
+
+export interface DeceptionSession {
+  id: string;
+  assessment_id: string;
+  workspace_id: string;
+  task: string;
+  status: "completed" | "skipped" | "failed" | "insufficient_evidence";
+  provider: string | null;
+  model: string | null;
+  latency_ms: number | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  summary: string | null;
+  detail: string | null;
+  labels: string[] | null;
+  unsupported_refs: string[] | null;
+  routing: Record<string, unknown> | null;
+  attempts: Array<Record<string, unknown>> | null;
+  created_at: string;
+}
+
+export interface DeceptionDetail {
+  assessment: DeceptionAssessment;
+  items: DeceptionItem[];
+  ai_sessions: DeceptionSession[];
+  classification_note: string;
+  analysis?: { completed: number; skipped: number; failed: number; insufficient: number };
+}
+
+export interface DeceptionStatus {
+  configured: boolean;
+  tasks: Record<string, boolean>;
+  ai_ready: boolean;
+  providers: string[];
+  models: Array<{ provider: string; model: string }>;
+  problems: string[];
+  detail: string;
+  deterministic: boolean;
+}
+
+export interface DeceptionCreateBody {
+  project_id: string;
+  title?: string;
+  environment?: string;
+  configuration: Record<string, unknown>;
+  authorization: { statement: string; confirmed: boolean };
 }
 
 export type AiTask =
