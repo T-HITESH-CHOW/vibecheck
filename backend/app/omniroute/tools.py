@@ -9,11 +9,32 @@ be a pure-Python built-in).
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.scanners.registry import availability as scanner_availability
 from app.scanners.registry import version_of
+
+# Probing a version spawns `<tool> --version`. The catalogue is read on every
+# OmniRoute page load, so the answer is cached for a few minutes instead of
+# paying a process spawn per request.
+_VERSION_TTL_SECONDS = 300
+_version_cache: dict[str, tuple[float, str]] = {}
+
+
+def cached_version(kind: str) -> str:
+    now = time.monotonic()
+    hit = _version_cache.get(kind)
+    if hit and now - hit[0] < _VERSION_TTL_SECONDS:
+        return hit[1]
+    value = version_of(kind)
+    _version_cache[kind] = (now, value)
+    return value
+
+
+def clear_version_cache() -> None:
+    _version_cache.clear()
 
 ASSESSMENT_TYPES = (
     "framework_detection",
@@ -53,7 +74,7 @@ class ToolDefinition:
 
     def version(self) -> str:
         if self.scanner_kind:
-            return version_of(self.scanner_kind)
+            return cached_version(self.scanner_kind)
         return "builtin"
 
     def as_dict(self) -> dict[str, Any]:

@@ -1,0 +1,240 @@
+[
+ {
+  "check_type": "kubernetes",
+  "results": {
+   "failed_checks": [
+    {
+     "check_id": "CKV_K8S_20",
+     "bc_check_id": "BC_K8S_19",
+     "check_name": "Containers should not run with allowPrivilegeEscalation",
+     "check_result": {
+      "result": "FAILED",
+      "evaluated_keys": [
+       "spec/template/spec/containers/[0]/securityContext/allowPrivilegeEscalation"
+      ]
+     },
+     "file_path": "/tests\\fixtures\\deepstack\\k8s\\deployment.yaml",
+     "file_abs_path": "C:\\Users\\talap\\Desktop\\vibecheck-source-2026-11-11\\_integration\\backend\\tests\\fixtures\\deepstack\\tests\\fixtures\\deepstack\\k8s\\deployment.yaml",
+     "repo_file_path": "/tests/fixtures/deepstack/tests/fixtures/deepstack/k8s/deployment.yaml",
+     "file_line_range": [
+      1,
+      13
+     ],
+     "resource": "Deployment.default.demo",
+     "check_class": "checkov.kubernetes.checks.resource.k8s.AllowPrivilegeEscalation",
+     "fixed_definition": null,
+     "caller_file_path": null,
+     "caller_file_line_range": null,
+     "resource_address": null,
+     "severity": null,
+     "bc_category": null,
+     "benchmarks": null,
+     "description": null,
+     "short_description": null,
+     "guideline": "https://docs.prismacloud.io/en/enterprise-edition/policy-reference/kubernetes-policies/kubernetes-policy-index/bc-k8s-19",
+     "details": [],
+     "check_len": null,
+     "definition_context_file_path": null
+    },
+    {
+     "check_id": "CKV_K8S_11",
+     "bc_check_id": "BC_K8S_10",
+     "check_name": "CPU limits should be set",
+     "check_result": {
+      "result": "FAILED",
+      "evaluated_keys": [
+       "spec/template/spec/containers/[0]/resources/limits/cpu"
+      ]
+     },
+     "file_path": "/tests\\fixtures\\deepstack\\k8s\\deployment.yaml",
+     "file_abs_path": "C:\\Users\\talap\\Desktop\\vibecheck-source-2026-11-11\\_integration\\backend\\tests\\fixtures\\deepstack\\tests\\fixtures\\deepstack\\k8s\\deployment.yaml",
+     "repo_file_path": "/tests/fixtures/deepstack/tests/fixtures/deepstack/k8s/deployment.yaml",
+     "file_line_range": [
+      1,
+      13
+     ],
+     "resource": "Deployment.default.demo",
+     "check_class": "checkov.kubernetes.checks.resource.k8s.CPULimits",
+     "fixed_definition": null,
+     "caller_file_path": null,
+     "caller_file_line_range": null,
+     "resource_address": null,
+     "severity": null,
+     "bc_category": null,
+     "benchmarks": null,
+     "description": null,
+     "short_description": null,
+     "guideline": "https://docs.prismacloud.io/en/enterprise-edition/policy-reference/kubernetes-policies/kubernetes-policy-index/bc-k8s-10",
+     "details": [],
+     "check_len": null,
+     "definition_context_file_path": null
+    },
+    {
+     "check_id": "CKV_K8S_10",
+     "bc_check_id": "BC_K8S_9",
+     "check_name": "CPU requests should be set",
+     "check_result": {
+      "result": "FAILED",
+      "evaluated_keys": [
+       "spec/template/spec/containers/[0]/resources/requests/cpu"
+      ]
+     },
+     "file_path": "/tests\\fixtures\\deepstack\\k8s\\deployment.yaml",
+     "file_abs_path": "C:\\Users\\talap\\Desktop\\vibecheck-source-2026-11-11\\_integration\\backend\\tests\\fixtures\\deepstack\\tests\\fixtures\\deepstack\\k8s\\deployment.yaml",
+     "repo_file_path": "/tests/fixtures/deepstack/tests/fixtures/deepstack/k8s/deployment.yaml",
+     "file_line_range": [
+      1,
+      13
+     ],
+     "resource": "Deployment.default.demo",
+     "check_class": "checkov.kubernetes.checks.resource.k8s.CPURequests",
+     "fixed_definition": null,
+     "caller_file_path": null,
+     "caller_file_line_range": null,
+     "resource_address": null,
+     "severity": null,
+     "bc_category": null,
+     "benchmarks": null,
+     "description": null,
+     "short_description": null,
+     "guideline": "https://docs.prismacloud.io/en/enterprise-edition/policy-reference/kubernetes-policies/kubernetes-policy-index/bc-k8s-9",
+     "details": [],
+     "check_len": null,
+     "definition_context_file_path": null
+    }
+   ]
+  },
+  "summary": {
+   "passed": 69,
+   "failed": 19,
+   "skipped": 0,
+   "parsing_errors": 0,
+   "resource_count": 1,
+   "checkov_version": "3.4.5"
+  }
+ },
+ {
+  "check_type": "dockerfile",
+  "results": {
+   "failed_checks": [
+    {
+     "check_id": "CKV_DOCKER_4",
+     "bc_check_id": "BC_DKR_5",
+     "check_name": "Ensure that COPY is used instead of ADD in Dockerfiles",
+     "check_result": {
+      "result": "FAILED",
+      "results_configuration": [
+       {
+        "instruction": "ADD",
+        "startline": 2,
+        "endline": 2,
+        "content": "ADD . /app\n",
+        "value": ". /app"
+       }
+      ]
+     },
+     "file_path": "/Dockerfile",
+     "file_abs_path": "C:\\Users\\talap\\Desktop\\vibecheck-source-2026-11-11\\_integration\\backend\\tests\\fixtures\\deepstack\\Dockerfile",
+     "repo_file_path": "/tests/fixtures/deepstack/Dockerfile",
+     "file_line_range": [
+      3,
+      3
+     ],
+     "resource": "/Dockerfile.ADD",
+     "check_class": "checkov.dockerfile.checks.AddExists",
+     "fixed_definition": null,
+     "caller_file_path": null,
+     "caller_file_line_range": null,
+     "resource_address": null,
+     "severity": null,
+     "bc_category": null,
+     "benchmarks": null,
+     "description": null,
+     "short_description": null,
+     "guideline": "https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-that-copy-is-used-instead-of-add-in-dockerfiles",
+     "details": [],
+     "check_len": null,
+     "definition_context_file_path": null
+    },
+    {
+     "check_id": "CKV_DOCKER_8",
+     "bc_check_id": "BC_DKR_8",
+     "check_name": "Ensure the last USER is not root",
+     "check_result": {
+      "result": "FAILED",
+      "results_configuration": [
+       {
+        "instruction": "USER",
+        "startline": 1,
+        "endline": 1,
+        "content": "USER root\n",
+        "value": "root"
+       }
+      ]
+     },
+     "file_path": "/Dockerfile",
+     "file_abs_path": "C:\\Users\\talap\\Desktop\\vibecheck-source-2026-11-11\\_integration\\backend\\tests\\fixtures\\deepstack\\Dockerfile",
+     "repo_file_path": "/tests/fixtures/deepstack/Dockerfile",
+     "file_line_range": [
+      2,
+      2
+     ],
+     "resource": "/Dockerfile.USER",
+     "check_class": "checkov.dockerfile.checks.RootUser",
+     "fixed_definition": null,
+     "caller_file_path": null,
+     "caller_file_line_range": null,
+     "resource_address": null,
+     "severity": null,
+     "bc_category": null,
+     "benchmarks": null,
+     "description": null,
+     "short_description": null,
+     "guideline": "https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-the-last-user-is-not-root",
+     "details": [],
+     "check_len": null,
+     "definition_context_file_path": null
+    },
+    {
+     "check_id": "CKV_DOCKER_2",
+     "bc_check_id": "BC_DKR_2",
+     "check_name": "Ensure that HEALTHCHECK instructions have been added to container images",
+     "check_result": {
+      "result": "FAILED",
+      "results_configuration": null
+     },
+     "file_path": "/Dockerfile",
+     "file_abs_path": "C:\\Users\\talap\\Desktop\\vibecheck-source-2026-11-11\\_integration\\backend\\tests\\fixtures\\deepstack\\Dockerfile",
+     "repo_file_path": "/tests/fixtures/deepstack/Dockerfile",
+     "file_line_range": [
+      1,
+      5
+     ],
+     "resource": "/Dockerfile.",
+     "check_class": "checkov.dockerfile.checks.HealthcheckExists",
+     "fixed_definition": null,
+     "caller_file_path": null,
+     "caller_file_line_range": null,
+     "resource_address": null,
+     "severity": null,
+     "bc_category": null,
+     "benchmarks": null,
+     "description": null,
+     "short_description": null,
+     "guideline": "https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-that-healthcheck-instructions-have-been-added-to-container-images",
+     "details": [],
+     "check_len": null,
+     "definition_context_file_path": null
+    }
+   ]
+  },
+  "summary": {
+   "passed": 22,
+   "failed": 3,
+   "skipped": 0,
+   "parsing_errors": 0,
+   "resource_count": 1,
+   "checkov_version": "3.4.5"
+  }
+ }
+]

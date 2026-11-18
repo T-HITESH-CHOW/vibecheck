@@ -16,22 +16,60 @@ from starlette.responses import JSONResponse, Response
 
 from app.api_v2 import router as v2_router
 from app.api_v3 import router as v3_router
+from app.api_v4 import router as v4_router
+from app.api_v5 import router as v5_router
 from app.config import settings
-from app.db import SupabaseError
+from app.db import SupabaseError, close_client
+from app.observability import TimingMiddleware
 from app.scanners.health import clear_cache, scanner_status, scanner_statuses
-from app.scanners.registry import availability, version_of
+from app.scanners.registry import availability
 from app.security import Principal, get_current_user
 from app.service import ScanService
 from app.storage import ArchiveError
+import asyncio
+from contextlib import asynccontextmanager
 
-app = FastAPI(title="VibeCheck API", version="1.0.0")
+
+async def _warm_scanner_cache() -> None:
+    """Prime the scanner probe cache off the request path.
+
+    The first probe of an installed scanner spawns the binary (~4s for Semgrep),
+    and the console reads capabilities on several pages. Warming in the
+    background keeps that cost out of the first page load.
+    """
+    def _warm() -> None:
+        from app.omniroute.tools import catalogue
+
+        scanner_statuses()
+        catalogue()  # tool versions are probed once and cached too
+
+    try:
+        await asyncio.to_thread(_warm)
+    except Exception:  # noqa: BLE001 - warming must never fail startup
+        pass
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    warm = asyncio.create_task(_warm_scanner_cache())
+    yield
+    warm.cancel()
+    # Pooled Supabase connections are closed on shutdown instead of leaking.
+    await close_client()
+
+
+app = FastAPI(title="VibeCheck API", version="1.0.0", lifespan=lifespan)
 
 app.include_router(v2_router)
 app.include_router(v3_router)
+app.include_router(v4_router)
+app.include_router(v5_router)
+
+app.add_middleware(TimingMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_url] if settings.frontend_url else [],
+    allow_origins=list(settings.frontend_origins),
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
@@ -118,11 +156,31 @@ async def health() -> dict[str, Any]:
     }
 
 
+_capabilities_cache: dict[str, Any] = {"at": 0.0, "payload": None}
+_CAPABILITIES_TTL_SECONDS = 60
+
+
 @app.get("/v1/capabilities")
 async def capabilities() -> dict[str, Any]:
-    return {
+    """Installed scanners and limits.
+
+    Versions come from the cached probe instead of spawning `<tool> --version`
+    on every request (that call took ~3.5s uncached), and the assembled payload
+    is reused for a minute because the console reads it on several pages.
+    """
+    import time
+
+    now = time.monotonic()
+    cached = _capabilities_cache["payload"]
+    if cached is not None and now - _capabilities_cache["at"] < _CAPABILITIES_TTL_SECONDS:
+        return cached
+
+    payload = {
         "scanners": availability(),
-        "versions": {name: version_of(name) for name in availability()},
+        "versions": {
+            name: scanner_status(name).get("version", "unknown")
+            for name in availability()
+        },
         "limits": {
             "max_zip_bytes": settings.max_zip_bytes,
             "max_extracted_bytes": settings.max_extracted_bytes,
@@ -130,6 +188,8 @@ async def capabilities() -> dict[str, Any]:
             "scanner_timeout_seconds": settings.scanner_timeout_seconds,
         },
     }
+    _capabilities_cache.update({"at": now, "payload": payload})
+    return payload
 
 
 @app.get("/v1/scanners")

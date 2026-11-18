@@ -7,6 +7,7 @@ import {
   updateMemberRoleAction,
 } from "@/lib/actions";
 import { can, requireSession } from "@/lib/data/context";
+import { readGitHubSetup } from "@/lib/github-config";
 
 export const metadata = { title: "Settings" };
 
@@ -37,18 +38,25 @@ export default async function SettingsPage({
   const { supabase, workspace, role, user, memberships } = await requireSession();
   if (!workspace) return null;
 
-  const { data: memberData, error: memberError } = await supabase
-    .from("workspace_members")
-    .select("id, user_id, email, role, created_at")
-    .eq("workspace_id", workspace.id)
-    .order("created_at", { ascending: true });
+  // One wave: members, invitations and the GitHub deployment probe are
+  // independent, and the probe is what tells the card whether Connect can work.
+  const [memberRes, inviteRes, githubSetup] = await Promise.all([
+    supabase
+      .from("workspace_members")
+      .select("id, user_id, email, role, created_at")
+      .eq("workspace_id", workspace.id)
+      .order("created_at", { ascending: true }),
+    supabase
+      .from("workspace_invitations")
+      .select("id, email, role, expires_at, accepted_at")
+      .eq("workspace_id", workspace.id)
+      .is("accepted_at", null)
+      .order("created_at", { ascending: false }),
+    readGitHubSetup(),
+  ]);
 
-  const { data: inviteData } = await supabase
-    .from("workspace_invitations")
-    .select("id, email, role, expires_at, accepted_at")
-    .eq("workspace_id", workspace.id)
-    .is("accepted_at", null)
-    .order("created_at", { ascending: false });
+  const { data: memberData, error: memberError } = memberRes;
+  const inviteData = inviteRes.data;
 
   const members = (memberData ?? []) as unknown as Member[];
   const invitations = (inviteData ?? []) as unknown as Invitation[];
@@ -198,6 +206,7 @@ export default async function SettingsPage({
             workspaceId={workspace.id}
             canManage={isManager}
             notice={github}
+            setup={githubSetup}
           />
         </div>
       </section>

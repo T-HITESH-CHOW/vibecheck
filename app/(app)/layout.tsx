@@ -2,11 +2,16 @@ import { AppShell } from "@/components/app/AppShell";
 import { CreateWorkspaceForm } from "@/components/app/CreateWorkspaceForm";
 import { requireSession } from "@/lib/data/context";
 
-export const dynamic = "force-dynamic";
-
 /**
  * Authenticated console shell. Middleware rejects signed-out visitors before
  * this renders; requireSession() is the second check for direct renders.
+ *
+ * No `force-dynamic` here on purpose: requireSession() reads cookies() and
+ * headers(), which already makes every console route render per request, so the
+ * directive added nothing for correctness. It did opt this whole segment out of
+ * the router's prefetch path, which is why a sidebar click showed the old page,
+ * unchanged, until the server finished. Session and permission checks are
+ * unchanged — they run on the render, not at build time.
  */
 export default async function AppLayout({
   children,

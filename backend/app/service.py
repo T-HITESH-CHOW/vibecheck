@@ -66,7 +66,16 @@ def resolve_scanners(
     requested["requested_at"] = utcnow()
     return ordered, requested
 
-JOB_KINDS = ["native_secrets", "static_checks", "semgrep", "gitleaks", "osv"]
+JOB_KINDS = [
+    "native_secrets",
+    "static_checks",
+    "semgrep",
+    "gitleaks",
+    "osv",
+    "trivy",
+    "checkov",
+    "syft",
+]
 WRITE_ROLES = ("owner", "admin", "analyst", "developer")
 MANAGER_ROLES = ("owner", "admin", "analyst")
 READ_ROLES = WRITE_ROLES + ("viewer",)
@@ -90,16 +99,21 @@ class ScanService:
         scanners: list[str] | None = None,
         semgrep: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        role = await self._role(principal, workspace_id)
-        require_role(role, WRITE_ROLES)
-
         kinds, requested = resolve_scanners(scanners, semgrep)
 
-        project = await self._repo.get_project(project_id)
+        # Three independent reads: the caller's role, the project and the
+        # source. Sequentially they cost three Supabase round trips before the
+        # scan is even created.
+        role, project, source = await asyncio.gather(
+            self._role(principal, workspace_id),
+            self._repo.get_project(project_id),
+            self._repo.get_source(source_id),
+        )
+        require_role(role, WRITE_ROLES)
+
         if not project or project.get("workspace_id") != workspace_id:
             raise HTTPException(404, "Project was not found in this workspace.")
 
-        source = await self._repo.get_source(source_id)
         if not source or source.get("project_id") != project_id:
             raise HTTPException(404, "Source snapshot was not found for this project.")
 
@@ -870,10 +884,12 @@ class ScanService:
         limit: int = 100,
         offset: int = 0,
     ) -> dict[str, Any]:
-        role = await self._role(principal, workspace_id)
-        require_member(role)
+        # RLS already scopes these rows to the workspace; the membership read
+        # only decides whether the caller may see them. The row read starts
+        # before the role is awaited, so the two overlap without relaxing
+        # either check: a non-member still gets a 404 and no rows.
+        db = SupabaseRest(principal.token)
 
-        db = SupabaseRest(principal.token)  # RLS scopes the rows
         params: dict[str, str] = {
             "workspace_id": f"eq.{workspace_id}",
             "select": "*",
@@ -890,8 +906,22 @@ class ScanService:
         if scanner:
             params["scanner"] = f"eq.{scanner}"
 
-        rows = await db.select("findings", params=params)
-        return {"findings": rows, "total": len(rows), "limit": limit, "offset": offset}
+        rows_task = asyncio.ensure_future(
+            db.select("findings", params=params, count=True)
+        )
+        role = await self._role(principal, workspace_id)
+        require_member(role)
+
+        rows = await rows_task
+        # `total` is the exact row count from PostgREST's Content-Range, not the
+        # size of the page: a paginated list must not report "50" for 400
+        # findings. The count arrives with the same request, so it costs nothing.
+        return {
+            "findings": rows,
+            "total": db.total if db.total is not None else len(rows),
+            "limit": limit,
+            "offset": offset,
+        }
 
     async def get_finding(
         self, principal: Principal, finding_id: str
@@ -915,23 +945,24 @@ class ScanService:
         """Capability plus the last real executions, scoped by workspace RLS."""
         import json
 
-        role = await self._role(principal, workspace_id)
-        require_member(role)
-
         if name not in JOB_KINDS:
             raise HTTPException(404, f"No scanner named {name!r} is registered.")
 
         db = SupabaseRest(principal.token)
-        jobs = await db.select(
-            "scan_jobs",
-            params={
-                "workspace_id": f"eq.{workspace_id}",
-                "kind": f"eq.{name}",
-                "select": "id,scan_id,status,started_at,finished_at,error_message,output_ref",
-                "order": "created_at.desc",
-                "limit": "10",
-            },
+        role, jobs = await asyncio.gather(
+            self._role(principal, workspace_id),
+            db.select(
+                "scan_jobs",
+                params={
+                    "workspace_id": f"eq.{workspace_id}",
+                    "kind": f"eq.{name}",
+                    "select": "id,scan_id,status,started_at,finished_at,error_message,output_ref",
+                    "order": "created_at.desc",
+                    "limit": "10",
+                },
+            ),
         )
+        require_member(role)
 
         scan_ids = sorted({str(job["scan_id"]) for job in jobs if job.get("scan_id")})
         scans: list[dict[str, Any]] = []

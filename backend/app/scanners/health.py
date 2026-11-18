@@ -12,6 +12,11 @@ import time
 from typing import Any
 
 from app.scanners.adapters.base import ScannerAdapter, ScannerStatus
+from app.scanners.adapters.external_tools import (
+    CheckovAdapter,
+    SyftAdapter,
+    TrivyAdapter,
+)
 from app.scanners.adapters.semgrep import SemgrepAdapter
 from app.scanners.registry import TOOLS, resolve_binary, version_of
 
@@ -19,6 +24,9 @@ TTL_SECONDS = 60
 
 ADAPTERS: dict[str, ScannerAdapter] = {
     "semgrep": SemgrepAdapter(),
+    "trivy": TrivyAdapter(),
+    "checkov": CheckovAdapter(),
+    "syft": SyftAdapter(),
 }
 
 _cache: dict[tuple[str, bool], tuple[float, dict[str, Any]]] = {}

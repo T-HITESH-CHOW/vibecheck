@@ -114,6 +114,9 @@ class ScanCoverage:
     tools: list[ToolResult] = field(default_factory=list)
     technologies: list[str] = field(default_factory=list)
     limitations: list[str] = field(default_factory=list)
+    # True when at least one engine ran and at least one did not complete.
+    partial: bool = False
+    partial_reason: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -124,6 +127,8 @@ class ScanCoverage:
             "tool_runs": [item.as_dict() for item in self.tools],
             "technologies": self.technologies,
             "limitations": self.limitations,
+            "partial": self.partial,
+            "partial_reason": self.partial_reason or None,
         }
 
 

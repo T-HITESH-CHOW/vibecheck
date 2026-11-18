@@ -44,3 +44,7 @@ vulnscan-vibecheck-integrated-version/out/
 
 # local production-server log
 .start.log
+
+# local run artifacts
+.dev-*.log
+.tmp-*.log

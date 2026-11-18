@@ -39,6 +39,9 @@ class Settings:
 
     # Origins
     frontend_url: str = field(default_factory=lambda: _env("FRONTEND_URL"))
+    # CORS allow-list, derived from FRONTEND_URL. More than one origin is normal:
+    # the production site, a preview deployment and local development all call
+    # the same backend, so the value accepts a comma-separated list.
     backend_public_url: str = field(
         default_factory=lambda: _env("BACKEND_PUBLIC_URL")
     )
@@ -49,6 +52,30 @@ class Settings:
     omniroute_default_model: str = field(
         default_factory=lambda: _env("OMNIROUTE_DEFAULT_MODEL")
     )
+    # Tasks the legacy single-gateway deployment is trusted for. Defaults to the
+    # two things the application already used it for; widen with OMNIROUTE_TASKS.
+    omniroute_tasks: tuple[str, ...] = field(
+        default_factory=lambda: tuple(
+            item.strip()
+            for item in _env(
+                "OMNIROUTE_TASKS", "plan_refinement,finding_explanation"
+            ).split(",")
+            if item.strip()
+        )
+    )
+
+    # Multi-provider AI routing (see app/ai/registry.py). JSON, server-side only.
+    ai_providers: str = field(default_factory=lambda: _env("AI_PROVIDERS"))
+    ai_routing: str = field(default_factory=lambda: _env("AI_ROUTING"))
+    ai_max_tokens: int = field(default_factory=lambda: _int("AI_MAX_TOKENS", 1200))
+    ai_max_context_chars: int = field(
+        default_factory=lambda: _int("AI_MAX_CONTEXT_CHARS", 12000)
+    )
+    ai_job_timeout_seconds: int = field(
+        default_factory=lambda: _int("AI_JOB_TIMEOUT_SECONDS", 90)
+    )
+    ai_jobs_per_poll: int = field(default_factory=lambda: _int("AI_JOBS_PER_POLL", 2))
+    ai_max_attempts: int = field(default_factory=lambda: _int("AI_MAX_ATTEMPTS", 2))
 
     # GitHub App
     github_app_id: str = field(default_factory=lambda: _env("GITHUB_APP_ID"))
@@ -101,6 +128,26 @@ class Settings:
     worker_poll_seconds: int = field(
         default_factory=lambda: _int("WORKER_POLL_SECONDS", 3)
     )
+
+    @property
+    def frontend_origins(self) -> tuple[str, ...]:
+        """Origins allowed to call this API from a browser.
+
+        `FRONTEND_URL` accepts a comma-separated list so production, preview
+        deployments and local development can all be listed explicitly. Each
+        entry must be an http(s) origin; anything else is ignored rather than
+        widened into a wildcard.
+        """
+        origins: list[str] = []
+        for raw in self.frontend_url.replace(";", ",").split(","):
+            value = raw.strip().rstrip("/")
+            if not value:
+                continue
+            if not value.startswith(("http://", "https://")):
+                continue
+            if value not in origins:
+                origins.append(value)
+        return tuple(origins)
 
     @property
     def supabase_configured(self) -> bool:

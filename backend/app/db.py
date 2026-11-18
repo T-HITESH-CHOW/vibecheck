@@ -29,6 +29,8 @@ class SupabaseRest:
     def __init__(self, token: str | None = None, *, service: bool = False) -> None:
         self._token = token
         self._service = service
+        # Set by the last request when the caller asked for an exact count.
+        self.total: int | None = None
 
     def _headers(self) -> dict[str, str]:
         if not settings.supabase_url:
@@ -68,10 +70,9 @@ class SupabaseRest:
         url = f"{settings.supabase_url.rstrip('/')}/rest/v1/{table}"
 
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
-                response = await client.request(
-                    method, url, headers=headers, params=params, json=json
-                )
+            response = await _client().request(
+                method, url, headers=headers, params=params, json=json
+            )
         except httpx.HTTPError as exc:
             raise SupabaseError(f"Supabase request failed: {exc}", 502) from exc
 
@@ -91,10 +92,53 @@ class SupabaseRest:
             return None
 
     async def select(
-        self, table: str, *, params: dict[str, str] | None = None
+        self,
+        table: str,
+        *,
+        params: dict[str, str] | None = None,
+        count: bool = False,
     ) -> list[dict[str, Any]]:
+        """Rows from a table.
+
+        With `count=True`, PostgREST returns the total in Content-Range and it
+        is exposed as `self.total`. Asking for the count in the same request
+        avoids the extra round trip a separate head/count query costs.
+        """
+        if count:
+            params = dict(params or {})
+            params.setdefault("select", "*")
+            return await self._select_with_count(table, params)
         rows = await self.request("GET", table, params=params)
         return rows or []
+
+    async def _select_with_count(
+        self, table: str, params: dict[str, str]
+    ) -> list[dict[str, Any]]:
+        headers = self._headers()
+        headers["Prefer"] = "count=exact"
+        url = f"{settings.supabase_url.rstrip('/')}/rest/v1/{table}"
+
+        try:
+            response = await _client().get(url, headers=headers, params=params)
+        except httpx.HTTPError as exc:
+            raise SupabaseError(f"Supabase request failed: {exc}", 502) from exc
+
+        if response.status_code >= 400:
+            raise SupabaseError(
+                f"Supabase rejected the request: {response.text[:400]}", 400
+            )
+
+        self.total = None
+        content_range = response.headers.get("content-range", "")
+        if "/" in content_range:
+            raw_total = content_range.rsplit("/", 1)[-1].strip()
+            if raw_total.isdigit():
+                self.total = int(raw_total)
+
+        try:
+            return response.json() or []
+        except ValueError:
+            return []
 
     async def insert(
         self,
@@ -118,6 +162,29 @@ class SupabaseRest:
 
     async def rpc(self, name: str, payload: dict[str, Any]) -> Any:
         return await self.request("POST", f"rpc/{name}", json=payload)
+
+
+# One client per process: a fresh AsyncClient per query paid a TCP and TLS
+# handshake to Supabase on every single database call.
+_CLIENT: httpx.AsyncClient | None = None
+
+
+def _client() -> httpx.AsyncClient:
+    global _CLIENT
+    if _CLIENT is None or _CLIENT.is_closed:
+        _CLIENT = httpx.AsyncClient(
+            timeout=30,
+            limits=httpx.Limits(max_keepalive_connections=20, max_connections=50),
+        )
+    return _CLIENT
+
+
+async def close_client() -> None:
+    """Release pooled connections on shutdown (called from the API lifespan)."""
+    global _CLIENT
+    if _CLIENT is not None and not _CLIENT.is_closed:
+        await _CLIENT.aclose()
+    _CLIENT = None
 
 
 async def workspace_role(token: str, workspace_id: str) -> str | None:

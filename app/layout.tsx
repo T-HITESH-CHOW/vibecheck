@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 
-import { SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
+import { BACKEND_URL, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/lib/env";
 import "./globals.css";
 
 /**
@@ -105,13 +105,17 @@ export default function RootLayout({
   // SUPABASE_ANON_KEY would leave the browser unconfigured. Injecting them here
   // makes the existing deployment configuration work without duplicating keys.
   // The publishable/anon key is public by design; RLS is the boundary.
-  const publicConfig =
-    SUPABASE_URL && SUPABASE_ANON_KEY
-      ? JSON.stringify({
-          supabaseUrl: SUPABASE_URL,
-          supabaseAnonKey: SUPABASE_ANON_KEY,
-        }).replace(/</g, "\\u003c")
-      : null;
+  const publicValues = {
+    ...(SUPABASE_URL && SUPABASE_ANON_KEY
+      ? { supabaseUrl: SUPABASE_URL, supabaseAnonKey: SUPABASE_ANON_KEY }
+      : {}),
+    // The assessment service origin. Public by definition: the browser calls
+    // it directly, and it is protected by the user's bearer token plus CORS.
+    ...(BACKEND_URL ? { backendUrl: BACKEND_URL } : {}),
+  };
+  const publicConfig = Object.keys(publicValues).length
+    ? JSON.stringify(publicValues).replace(/</g, "\\u003c")
+    : null;
 
   return (
     <html

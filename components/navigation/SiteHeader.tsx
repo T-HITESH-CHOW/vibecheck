@@ -7,6 +7,7 @@ import { ArrowUpRight, ChevronDown, Globe, Menu, X } from "lucide-react";
 import { useAuthDialog } from "@/components/auth/AuthDialogProvider";
 import { VibeCheckLogo } from "@/components/brand/VibeCheckLogo";
 import { NavDropdown } from "@/components/navigation/NavDropdown";
+import { PillLink } from "@/components/navigation/PillLink";
 import { navLinks, navMenus } from "@/components/navigation/nav-config";
 import { cn } from "@/lib/cn";
 import { supabaseConfigured } from "@/lib/env";
@@ -123,22 +124,16 @@ export function SiteHeader() {
                 }
                 onClose={closeMenu}
                 isItemActive={isActive}
+                glass={menu.id === "products" || menu.id === "solutions"}
               />
             ))}
             {navLinks.map((link) => (
               <li key={link.href + link.label}>
-                <Link
+                <PillLink
                   href={link.href}
-                  aria-current={isActive(link.href) ? "page" : undefined}
-                  className={cn(
-                    "flex items-center rounded-full px-3 py-2 text-[12.5px] font-medium tracking-[-0.005em] transition-colors duration-200",
-                    isActive(link.href)
-                      ? "bg-[rgba(112,43,255,0.2)] text-fog"
-                      : "text-muted hover:bg-white/[0.05] hover:text-fog",
-                  )}
-                >
-                  {link.label}
-                </Link>
+                  label={link.label}
+                  active={isActive(link.href)}
+                />
               </li>
             ))}
           </ul>

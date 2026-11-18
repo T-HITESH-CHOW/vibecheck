@@ -20,21 +20,27 @@ export default async function ReportsPage() {
   const { supabase, workspace } = await requireSession();
   if (!workspace) return null;
 
-  const { data, error } = await supabase
-    .from("reports")
-    .select("id, report_type, version, status, created_at, scan_id, projects(name)")
-    .eq("workspace_id", workspace.id)
-    .order("created_at", { ascending: false })
-    .limit(100);
+  // Both reads are independent; running them in one wave removes a full
+  // database round trip from the page render.
+  const [reportsRes, scansRes] = await Promise.all([
+    supabase
+      .from("reports")
+      .select("id, report_type, version, status, created_at, scan_id, projects(name)")
+      .eq("workspace_id", workspace.id)
+      .order("created_at", { ascending: false })
+      .limit(100),
+    supabase
+      .from("scans")
+      .select("id, project_id, status, created_at, findings_total, projects(name)")
+      .eq("workspace_id", workspace.id)
+      .order("created_at", { ascending: false })
+      .limit(50),
+  ]);
 
+  const { data, error } = reportsRes;
   const reports = (data ?? []) as unknown as Report[];
 
-  const { data: scanData } = await supabase
-    .from("scans")
-    .select("id, project_id, status, created_at, findings_total, projects(name)")
-    .eq("workspace_id", workspace.id)
-    .order("created_at", { ascending: false })
-    .limit(50);
+  const scanData = scansRes.data;
 
   const scanOptions = (
     (scanData ?? []) as unknown as Array<{

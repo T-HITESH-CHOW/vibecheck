@@ -5,19 +5,43 @@ import { cn } from "@/lib/cn";
 
 export type ScanSelectionState = {
   semgrep: boolean;
+  trivy: boolean;
+  checkov: boolean;
+  syft: boolean;
   depth: "light" | "standard" | "deep";
   excludeText: string;
 };
 
 export const DEFAULT_SELECTION: ScanSelectionState = {
   semgrep: true,
+  trivy: true,
+  checkov: true,
+  syft: true,
   depth: "standard",
   excludeText: "",
 };
 
-/** Every registry scanner except Semgrep, used when Semgrep is switched off. */
-const WITHOUT_SEMGREP = ["native_secrets", "static_checks", "gitleaks", "osv"];
-const ALL_SCANNERS = [...WITHOUT_SEMGREP, "semgrep"];
+/** Registry scanners that are always part of a run unless an engine is switched off. */
+const BASE_SCANNERS = ["native_secrets", "static_checks", "gitleaks", "osv"];
+
+/** The optional deep engines, each mapped to the job kind the backend queues. */
+const DEEP_ENGINES = [
+  {
+    key: "trivy" as const,
+    label: "Trivy",
+    categories: "IaC misconfiguration and secret patterns (Dockerfile, Kubernetes, Terraform)",
+  },
+  {
+    key: "checkov" as const,
+    label: "Checkov",
+    categories: "Infrastructure-as-code policy checks across Docker, Kubernetes, Terraform, CloudFormation, Helm and Actions",
+  },
+  {
+    key: "syft" as const,
+    label: "Syft",
+    categories: "Software bill of materials: what is installed, not what is vulnerable",
+  },
+];
 
 /**
  * Turns the form state into the exact request body. Switching Semgrep off is a
@@ -31,8 +55,14 @@ export function toScanSelection(state: ScanSelectionState): ScanSelection {
     .filter(Boolean)
     .slice(0, 20);
 
+  const scanners = [
+    ...BASE_SCANNERS,
+    ...DEEP_ENGINES.filter((engine) => state[engine.key]).map((engine) => engine.key),
+    ...(state.semgrep ? ["semgrep"] : []),
+  ];
+
   return {
-    scanners: state.semgrep ? ALL_SCANNERS : WITHOUT_SEMGREP,
+    scanners,
     semgrep: {
       enabled: state.semgrep,
       depth: state.depth,
@@ -76,6 +106,36 @@ export function ScanSelectionFields({
           </span>
         </span>
       </label>
+
+      <div className="mt-4 border-t border-hairline pt-3">
+        <p className="mono-sm text-ash">Deep security assessment engines</p>
+        <p className="mt-1 font-mono text-[10px] leading-relaxed text-ash">
+          Each engine is optional. One that is not installed is skipped and the run is
+          marked PARTIAL — it is never counted as a clean result.
+        </p>
+        <ul className="mt-3 space-y-2">
+          {DEEP_ENGINES.map((engine) => (
+            <li key={engine.key}>
+              <label className="flex items-start gap-3">
+                <input
+                  type="checkbox"
+                  checked={value[engine.key]}
+                  onChange={(event) =>
+                    onChange({ ...value, [engine.key]: event.target.checked })
+                  }
+                  className="mt-1 h-4 w-4 accent-[var(--color-violet)]"
+                />
+                <span>
+                  <span className="block text-[13px] text-fog">{engine.label}</span>
+                  <span className="mt-0.5 block font-mono text-[10.5px] leading-relaxed text-ash">
+                    {engine.categories}
+                  </span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-[auto_1fr] sm:items-start">
         <div>

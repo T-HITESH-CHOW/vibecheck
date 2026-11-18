@@ -8,6 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { cn } from "@/lib/cn";
+import { usePillHover } from "@/lib/hooks/usePillHover";
 import type { NavItem } from "@/components/navigation/nav-config";
 
 type NavDropdownProps = {
@@ -19,6 +20,8 @@ type NavDropdownProps = {
   onToggle: () => void;
   onClose: () => void;
   isItemActive: (href: string) => boolean;
+  /** Products and Solutions use the glass material; other menus stay opaque. */
+  glass?: boolean;
 };
 
 /**
@@ -34,8 +37,10 @@ export function NavDropdown({
   onToggle,
   onClose,
   isItemActive,
+  glass = false,
 }: NavDropdownProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const hoverRef = usePillHover<HTMLButtonElement>();
   const menuRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<Array<HTMLAnchorElement | null>>([]);
   const openedByKeyboard = useRef(false);
@@ -93,7 +98,10 @@ export function NavDropdown({
   return (
     <li className="relative">
       <button
-        ref={triggerRef}
+        ref={(node) => {
+          triggerRef.current = node;
+          hoverRef.current = node;
+        }}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -131,7 +139,12 @@ export function NavDropdown({
             role="menu"
             aria-label={label}
             onKeyDown={onMenuKeyDown}
-            className="nav-menu-in w-[358px] max-w-[calc(100vw-2rem)] rounded-2xl border border-hairline bg-[rgba(11,10,18,0.98)] p-2 shadow-[0_28px_70px_-28px_rgba(0,0,0,0.95)] backdrop-blur-xl"
+            className={cn(
+              "nav-menu-in w-[358px] max-w-[calc(100vw-2rem)] rounded-2xl p-2",
+              glass
+                ? "glass-panel"
+                : "border border-hairline bg-[rgba(11,10,18,0.98)] shadow-[0_28px_70px_-28px_rgba(0,0,0,0.95)] backdrop-blur-xl",
+            )}
           >
             {items.map((item, index) => {
               const Icon = item.icon;
@@ -146,7 +159,12 @@ export function NavDropdown({
                   tabIndex={-1}
                   aria-current={isItemActive(item.href) ? "page" : undefined}
                   onClick={onClose}
-                  className="group flex items-start gap-3 rounded-xl px-2.5 py-2.5 transition-colors duration-200 hover:bg-[rgba(112,43,255,0.16)] focus-visible:bg-[rgba(112,43,255,0.16)] focus-visible:outline-none"
+                  className={cn(
+                    "group flex items-start gap-3 rounded-xl px-2.5 py-2.5 transition-colors duration-200 focus-visible:outline-none",
+                    glass
+                      ? "glass-item focus-visible:border-lavender/40"
+                      : "hover:bg-[rgba(112,43,255,0.16)] focus-visible:bg-[rgba(112,43,255,0.16)]",
+                  )}
                 >
                   <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-hairline-soft bg-white/[0.03] text-lavender transition-colors duration-200 group-hover:border-lavender/30 group-hover:bg-[rgba(112,43,255,0.18)]">
                     <Icon className="h-4 w-4" aria-hidden="true" />
