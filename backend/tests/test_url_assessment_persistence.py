@@ -13,6 +13,7 @@ from fastapi import HTTPException
 
 from app.assessment.web import WebAssessment
 from app.service import ScanService
+from tests.quota_fakes import AllowAllQuota
 
 WORKSPACE = "ws-1"
 PROJECT = "prj-1"
@@ -122,7 +123,7 @@ def patched(monkeypatch, request):
 @pytest.mark.asyncio
 async def test_viewer_cannot_start_a_url_assessment(patched):
     repo = FakeRepo()
-    service = ScanService(repo=repo)
+    service = ScanService(repo=repo, quota=AllowAllQuota())
 
     with pytest.raises(HTTPException) as exc:
         await service.assess_url(
@@ -140,7 +141,7 @@ async def test_viewer_cannot_start_a_url_assessment(patched):
 @pytest.mark.asyncio
 async def test_non_member_sees_not_found(patched):
     repo = FakeRepo()
-    service = ScanService(repo=repo)
+    service = ScanService(repo=repo, quota=AllowAllQuota())
 
     with pytest.raises(HTTPException) as exc:
         await service.assess_url(
@@ -159,7 +160,7 @@ async def test_successful_assessment_is_persisted_as_a_completed_scan(
     monkeypatch, patched
 ):
     repo = FakeRepo()
-    service = ScanService(repo=repo)
+    service = ScanService(repo=repo, quota=AllowAllQuota())
 
     result = await service.assess_url(
         _principal(),
@@ -198,7 +199,7 @@ async def test_unreachable_target_writes_nothing(monkeypatch):
     monkeypatch.setattr("app.assessment.assess_url", lambda url: failed)
 
     repo = FakeRepo()
-    service = ScanService(repo=repo)
+    service = ScanService(repo=repo, quota=AllowAllQuota())
 
     with pytest.raises(HTTPException) as exc:
         await service.assess_url(
@@ -244,7 +245,7 @@ async def test_report_snapshot_records_counts_and_limitations(monkeypatch):
     monkeypatch.setattr("app.service.SupabaseRest", lambda *args, **kwargs: FakeDb(findings))
 
     repo = FakeRepo(scan=scan)
-    service = ScanService(repo=repo)
+    service = ScanService(repo=repo, quota=AllowAllQuota())
 
     report = await service.create_report(
         _principal("viewer"), scan_id="scan-1", report_type="technical", version=2
@@ -268,7 +269,7 @@ async def test_report_for_a_scan_outside_the_workspace_is_not_found(monkeypatch)
     monkeypatch.setattr("app.service.workspace_role", fake_role)
     monkeypatch.setattr("app.service.SupabaseRest", lambda *args, **kwargs: FakeDb([]))
 
-    service = ScanService(repo=FakeRepo(scan=None))
+    service = ScanService(repo=FakeRepo(scan=None), quota=AllowAllQuota())
 
     with pytest.raises(HTTPException) as exc:
         await service.create_report(

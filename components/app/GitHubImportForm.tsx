@@ -13,6 +13,7 @@ import {
   createApiClient,
   type GitHubBranch,
   type GitHubCommit,
+  newRequestId,
   type GitHubRepository,
   type ScanRecord,
 } from "@/lib/api/client";
@@ -192,7 +193,7 @@ export function GitHubImportForm({
       owner,
       repo,
       refValue,
-      toScanSelection(selection),
+      { ...toScanSelection(selection), request_id: newRequestId() },
     );
     setPending(false);
 

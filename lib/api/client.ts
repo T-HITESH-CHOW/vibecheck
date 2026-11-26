@@ -2,6 +2,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { backendOrigin } from "@/lib/backend/origin";
 
+/** A client-side idempotency key for one assessment submission. */
+export function newRequestId(): string {
+  const webCrypto = globalThis.crypto;
+  if (webCrypto && typeof webCrypto.randomUUID === "function") {
+    return webCrypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 /**
  * Single typed client for the VibeCheck FastAPI backend.
  *
@@ -242,6 +251,8 @@ export interface ScannerRun {
 
 export type ScanSelection = {
   scanners?: string[];
+  /** Idempotency key: a retried submission does not spend a second scan. */
+  request_id?: string;
   semgrep?: {
     enabled: boolean;
     depth: "light" | "standard" | "deep";
@@ -692,6 +703,39 @@ export function createApiClient(supabase: SupabaseClient) {
   }
 
   return {
+    /**
+     * Workspace AI (OmniRoute) settings.
+     *
+     * The browser only ever talks to the VibeCheck backend. It never learns the
+     * gateway origin or key, and never chooses a model: activation is decided by
+     * the server from the reviewed allowlist.
+     */
+    async workspaceAiStatus(workspaceId: string) {
+      return authed<WorkspaceAiStatus>("GET", `/v1/workspaces/${workspaceId}/ai`);
+    },
+    async workspaceAiUsage(workspaceId: string) {
+      return authed<WorkspaceAiUsage>(
+        "GET",
+        `/v1/workspaces/${workspaceId}/ai/usage`,
+      );
+    },
+    async aiActivate(workspaceId: string, consentVersion: string) {
+      return authed<AiActivationResult>(
+        "POST",
+        `/v1/workspaces/${workspaceId}/ai/activate`,
+        {
+          body: JSON.stringify({ accepted: true, consent_version: consentVersion }),
+        },
+      );
+    },
+    async aiDisable(workspaceId: string) {
+      return authed<AiActivationResult>(
+        "POST",
+        `/v1/workspaces/${workspaceId}/ai/disable`,
+        { body: JSON.stringify({}) },
+      );
+    },
+
     async health() {
       return request<{ status: string }>("GET", "/health", { token: null });
     },
@@ -895,7 +939,14 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<AssessmentResult>(
         "POST",
         `/v1/workspaces/${encodeURIComponent(workspaceId)}/url-assessment`,
-        { body: JSON.stringify({ project_id: projectId, source_url: sourceUrl }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+        {
+          body: JSON.stringify({
+            project_id: projectId,
+            source_url: sourceUrl,
+            request_id: newRequestId(),
+          }),
+          timeoutMs: LONG_REQUEST_TIMEOUT_MS,
+        },
       );
     },
 
@@ -951,8 +1002,28 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<{ scan: ScanRecord; verification_run: Record<string, unknown> }>(
         "POST",
         `/v1/findings/${encodeURIComponent(findingId)}/verify`,
-        { body: JSON.stringify({ source_id: sourceId }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+        {
+          body: JSON.stringify({
+            source_id: sourceId,
+            request_id: newRequestId(),
+          }),
+          timeoutMs: LONG_REQUEST_TIMEOUT_MS,
+        },
       );
+    },
+
+    /** The caller's free scan allowance, read from the database. */
+    async scanAllowance() {
+      return authed<{
+        quota: {
+          limit: number;
+          used: number;
+          remaining: number;
+          locked: boolean;
+          reset_at: string | null;
+          server_time: string | null;
+        };
+      }>("GET", "/v1/quota");
     },
 
     // ---------------------------------------------------------------- V2
@@ -1320,7 +1391,154 @@ export function createApiClient(supabase: SupabaseClient) {
         { body: JSON.stringify({ status }) },
       );
     },
+
+    // ------------------------------------------- AI deception security (v6)
+    async deceptionStatus() {
+      return authed<DeceptionStatus>("GET", "/v1/ai/deception/status");
+    },
+
+    async deceptionAssessments(workspaceId: string, limit = 20) {
+      return authed<{ assessments: DeceptionAssessment[]; limit: number }>(
+        "GET",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/deception-assessments?limit=${limit}`,
+      );
+    },
+
+    async createDeceptionAssessment(workspaceId: string, body: DeceptionCreateBody) {
+      return authed<DeceptionDetail>(
+        "POST",
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/deception-assessments`,
+        { body: JSON.stringify(body), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+      );
+    },
+
+    async deceptionAssessment(assessmentId: string) {
+      return authed<DeceptionDetail>(
+        "GET",
+        `/v1/deception-assessments/${encodeURIComponent(assessmentId)}`,
+      );
+    },
+
+    async analyseDeceptionAssessment(assessmentId: string) {
+      return authed<DeceptionDetail>(
+        "POST",
+        `/v1/deception-assessments/${encodeURIComponent(assessmentId)}/analyse`,
+        { timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+      );
+    },
+
+    async updateDeceptionItem(
+      assessmentId: string,
+      itemId: string,
+      status: AssessmentItemStatus,
+    ) {
+      return authed<{ item: DeceptionItem }>(
+        "PATCH",
+        `/v1/deception-assessments/${encodeURIComponent(assessmentId)}/items/${encodeURIComponent(itemId)}`,
+        { body: JSON.stringify({ status }) },
+      );
+    },
   };
+}
+
+export type DeceptionItemOrigin = "deterministic" | "ai";
+
+export interface DeceptionCoverage {
+  decoys: number;
+  decoys_monitored: number;
+  decoys_unmonitored: number;
+  controls: number;
+  controls_with_evidence: number;
+  controls_with_events: number;
+  events: number;
+  gap_items: number;
+  gaps_by_category: Record<string, number>;
+  gaps_by_severity: Record<string, number>;
+  verified: boolean;
+  note: string;
+}
+
+export interface DeceptionAssessment {
+  id: string;
+  workspace_id: string;
+  project_id: string;
+  title: string;
+  status: "reviewed" | "analysing" | "completed" | "failed" | "cancelled";
+  environment: string | null;
+  scope: Record<string, unknown> | null;
+  authorization: Record<string, unknown> | null;
+  coverage: DeceptionCoverage | null;
+  error_message: string | null;
+  requested_by: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface DeceptionItem {
+  id: string;
+  assessment_id: string;
+  workspace_id: string;
+  origin: DeceptionItemOrigin;
+  category: string;
+  kind: string;
+  classification: string;
+  verification: string | null;
+  title: string;
+  detail: string | null;
+  confidence: string | null;
+  severity: string | null;
+  evidence_refs: string[] | null;
+  remediation: string | null;
+  status: AssessmentItemStatus;
+  created_at: string;
+}
+
+export interface DeceptionSession {
+  id: string;
+  assessment_id: string;
+  workspace_id: string;
+  task: string;
+  status: "completed" | "skipped" | "failed" | "insufficient_evidence";
+  provider: string | null;
+  model: string | null;
+  latency_ms: number | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  summary: string | null;
+  detail: string | null;
+  labels: string[] | null;
+  unsupported_refs: string[] | null;
+  routing: Record<string, unknown> | null;
+  attempts: Array<Record<string, unknown>> | null;
+  created_at: string;
+}
+
+export interface DeceptionDetail {
+  assessment: DeceptionAssessment;
+  items: DeceptionItem[];
+  ai_sessions: DeceptionSession[];
+  classification_note: string;
+  analysis?: { completed: number; skipped: number; failed: number; insufficient: number };
+}
+
+export interface DeceptionStatus {
+  configured: boolean;
+  tasks: Record<string, boolean>;
+  ai_ready: boolean;
+  providers: string[];
+  models: Array<{ provider: string; model: string }>;
+  problems: string[];
+  detail: string;
+  deterministic: boolean;
+}
+
+export interface DeceptionCreateBody {
+  project_id: string;
+  title?: string;
+  environment?: string;
+  configuration: Record<string, unknown>;
+  authorization: { statement: string; confirmed: boolean };
 }
 
 export type AiTask =
@@ -1551,6 +1769,7 @@ export interface SecurityAssessmentCreate {
   title?: string;
   ai_enabled?: boolean;
   request_validation?: boolean;
+  request_id?: string;
   scope?: {
     targets: string[];
     allowed_paths: string[];
@@ -1558,6 +1777,79 @@ export interface SecurityAssessmentCreate {
     timeout_seconds: number;
   };
   authorization?: { statement: string; confirmed: boolean; confirmed_by?: string | null };
+}
+
+/** Workspace AI status as the backend reports it. Never inferred in the UI. */
+export type WorkspaceAiStatusName =
+  | "disabled"
+  | "activating"
+  | "active"
+  | "needs_attention"
+  | "no_eligible_model"
+  | "unavailable";
+
+export interface WorkspaceAiModelRef {
+  provider: string;
+  model: string;
+  key: string;
+  capabilities: string[];
+  context_chars: number | null;
+  free_category: string;
+  auth_requirement: string;
+  availability: string;
+  last_verified_at: string | null;
+  approved: boolean;
+  notes: string;
+}
+
+export interface WorkspaceAiStatus {
+  workspace_id: string;
+  status: WorkspaceAiStatusName;
+  stored_status: string;
+  status_reason: string | null;
+  consent_required: boolean;
+  consent_version: string;
+  terms_version: string;
+  consent: {
+    accepted: boolean;
+    version: string | null;
+    accepted_at: string | null;
+  };
+  eligible_models: WorkspaceAiModelRef[];
+  eligible_count: number;
+  catalogue_size: number;
+  rejected_models: Array<{ key: string; reasons: string[] }>;
+  active_model: string | null;
+  active_provider: string | null;
+  last_health_at: string | null;
+  last_health_ok: boolean | null;
+  last_health_detail: string | null;
+  activation_pending: boolean;
+  activation_job: { id: string; status: string; stage: string | null } | null;
+  limits: {
+    daily_requests: number;
+    hourly_requests: number;
+    concurrent_requests: number;
+    max_request_chars: number;
+    max_output_tokens: number;
+  };
+}
+
+export interface WorkspaceAiUsage {
+  workspace_id: string;
+  today: number;
+  last_hour: number;
+  daily_limit: number;
+  hourly_limit: number;
+  remaining_today: number;
+  measured: boolean;
+  note: string;
+}
+
+export interface AiActivationResult {
+  status: string;
+  detail: string;
+  job?: { id: string; status: string } | null;
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;

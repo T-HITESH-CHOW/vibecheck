@@ -14,6 +14,7 @@ import {
 
 import { useAuthDialog } from "@/components/auth/AuthDialogProvider";
 import { VibeCheckLogo } from "@/components/brand/VibeCheckLogo";
+import { newRequestId } from "@/lib/api/client";
 import { cn } from "@/lib/cn";
 import { supabaseConfigured } from "@/lib/env";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -613,7 +614,9 @@ export function ScanConsole() {
       const response = await fetch("/api/scan", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ url }),
+        // One idempotency key per run, so a retried request cannot consume a
+        // second free scan.
+        body: JSON.stringify({ url, requestId: newRequestId() }),
         signal: controller.signal,
       });
 

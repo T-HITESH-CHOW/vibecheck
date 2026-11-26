@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from app.security import Principal
 from app.service import ScanService
+from tests.quota_fakes import AllowAllQuota
 
 USER = Principal(id="user-1", email="a@example.com", token="token")
 
@@ -70,7 +71,7 @@ class FakeRepo:
 
 class StubService(ScanService):
     def __init__(self, repo: FakeRepo, role: str | None) -> None:
-        super().__init__(repo=repo)  # type: ignore[arg-type]
+        super().__init__(repo=repo, quota=AllowAllQuota())  # type: ignore[arg-type]
         self._stub_role = role
 
     async def _role(self, principal: Principal, workspace_id: str) -> str | None:

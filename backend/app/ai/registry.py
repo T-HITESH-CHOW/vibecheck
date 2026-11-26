@@ -29,6 +29,8 @@ TASKS: tuple[str, ...] = (
     "executive_summary",
     "plan_refinement",
     "architecture_review",
+    "deception_review",
+    "detection_coverage",
 )
 
 TASK_TITLES = {
@@ -40,6 +42,8 @@ TASK_TITLES = {
     "executive_summary": "Executive summary",
     "plan_refinement": "Assessment plan refinement",
     "architecture_review": "Application security design review",
+    "deception_review": "Deception configuration review",
+    "detection_coverage": "Detection coverage analysis",
 }
 
 LATENCY_TIERS = ("fast", "standard", "deep")

@@ -49,7 +49,9 @@ class FakeService:
         self.calls.append(("get_finding", finding_id))
         return {"finding": {"id": finding_id}, "evidence": []}
 
-    async def request_verification(self, principal: Principal, finding_id: str, source_id: str):
+    async def request_verification(
+        self, principal: Principal, finding_id: str, source_id: str, **kwargs: Any
+    ):
         self.calls.append(("request_verification", finding_id))
         return {"verification_run": {"id": "run-1"}, "scan": {"id": "scan-2"}}
 

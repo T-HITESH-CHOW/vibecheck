@@ -16,6 +16,7 @@ from fastapi import HTTPException, status
 
 from app.db import SupabaseRest, require_member, require_role, workspace_role
 from app.repository import ScanRepository, utcnow
+from app.quota import ScanQuota
 from app.scanners.health import scanner_status
 from app.scanners.registry import availability
 from app.security import Principal
@@ -82,8 +83,13 @@ READ_ROLES = WRITE_ROLES + ("viewer",)
 
 
 class ScanService:
-    def __init__(self, repo: ScanRepository | None = None) -> None:
+    def __init__(
+        self, repo: ScanRepository | None = None, quota: ScanQuota | None = None
+    ) -> None:
         self._repo = repo or ScanRepository()
+        # Injected in tests. In production this talks to the SECURITY DEFINER
+        # functions that own the counter; it is never optional by policy.
+        self._quota = quota if quota is not None else ScanQuota()
 
     async def _role(self, principal: Principal, workspace_id: str) -> str | None:
         return await workspace_role(principal.token, workspace_id)
@@ -98,6 +104,7 @@ class ScanService:
         trigger: str = "manual",
         scanners: list[str] | None = None,
         semgrep: dict[str, Any] | None = None,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         kinds, requested = resolve_scanners(scanners, semgrep)
 
@@ -117,25 +124,38 @@ class ScanService:
         if not source or source.get("project_id") != project_id:
             raise HTTPException(404, "Source snapshot was not found for this project.")
 
-        scan = await self._repo.create_scan(
-            {
-                "workspace_id": workspace_id,
-                "project_id": project_id,
-                "source_id": source_id,
-                "user_id": principal.id,
-                "trigger": trigger,
-                "status": "queued",
-                "findings_total": 0,
-                "coverage": {
-                    "scanners": {},
-                    "tool_runs": [],
-                    "technologies": [],
-                    "limitations": [],
-                    "requested": requested,
-                },
-            },
-            kinds,
+        # Everything that can reject the request has already run. Only now is a
+        # scan taken from the allowance, and it is given back if the insert
+        # fails, so a failure before acceptance never costs the user a scan.
+        consumed = await self._quota.consume(
+            principal.id,
+            route="scan",
+            request_id=request_id,
+            workspace_id=workspace_id,
         )
+        try:
+            scan = await self._repo.create_scan(
+                {
+                    "workspace_id": workspace_id,
+                    "project_id": project_id,
+                    "source_id": source_id,
+                    "user_id": principal.id,
+                    "trigger": trigger,
+                    "status": "queued",
+                    "findings_total": 0,
+                    "coverage": {
+                        "scanners": {},
+                        "tool_runs": [],
+                        "technologies": [],
+                        "limitations": [],
+                        "requested": requested,
+                    },
+                },
+                kinds,
+            )
+        except Exception:
+            await self._quota.refund(principal.id, consumed["key"])
+            raise
 
         await self._repo.audit(
             {
@@ -228,7 +248,12 @@ class ScanService:
         return updated or scan
 
     async def request_verification(
-        self, principal: Principal, finding_id: str, source_id: str
+        self,
+        principal: Principal,
+        finding_id: str,
+        source_id: str,
+        *,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         finding = await self._repo.get_finding(finding_id)
         if not finding:
@@ -241,27 +266,39 @@ class ScanService:
         if not source or source.get("project_id") != finding["project_id"]:
             raise HTTPException(404, "The verification source was not found for this project.")
 
-        run = await self._repo.create_verification(
-            {
-                "workspace_id": finding["workspace_id"],
-                "finding_id": finding_id,
-                "status": "pending",
-                "requested_by": principal.id,
-            }
+        # A verification re-scans source, so it consumes one scan like any other
+        # accepted assessment, including when triggered from a finding page.
+        consumed = await self._quota.consume(
+            principal.id,
+            route="verification",
+            request_id=request_id,
+            workspace_id=finding["workspace_id"],
         )
+        try:
+            run = await self._repo.create_verification(
+                {
+                    "workspace_id": finding["workspace_id"],
+                    "finding_id": finding_id,
+                    "status": "pending",
+                    "requested_by": principal.id,
+                }
+            )
 
-        scan = await self._repo.create_scan(
-            {
-                "workspace_id": finding["workspace_id"],
-                "project_id": finding["project_id"],
-                "source_id": source_id,
-                "user_id": principal.id,
-                "trigger": "verification",
-                "status": "queued",
-                "findings_total": 0,
-            },
-            JOB_KINDS,
-        )
+            scan = await self._repo.create_scan(
+                {
+                    "workspace_id": finding["workspace_id"],
+                    "project_id": finding["project_id"],
+                    "source_id": source_id,
+                    "user_id": principal.id,
+                    "trigger": "verification",
+                    "status": "queued",
+                    "findings_total": 0,
+                },
+                JOB_KINDS,
+            )
+        except Exception:
+            await self._quota.refund(principal.id, consumed["key"])
+            raise
         await self._repo.link_verification_scan(run["id"], scan["id"])
 
         await self._repo.audit(
@@ -284,6 +321,7 @@ class ScanService:
         workspace_id: str,
         project_id: str,
         source_url: str,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         """Fetch one authorised URL and persist the result as a completed scan.
 
@@ -340,21 +378,31 @@ class ScanService:
         }
 
         now = utcnow()
-        scan = await self._repo.create_scan(
-            {
-                "workspace_id": workspace_id,
-                "project_id": project_id,
-                "source_id": source["id"],
-                "user_id": principal.id,
-                "trigger": "manual",
-                "status": "completed",
-                "started_at": now,
-                "completed_at": now,
-                "findings_total": len(assessment.findings),
-                "coverage": coverage,
-            },
-            [],
+        consumed = await self._quota.consume(
+            principal.id,
+            route="url_assessment",
+            request_id=request_id,
+            workspace_id=workspace_id,
         )
+        try:
+            scan = await self._repo.create_scan(
+                {
+                    "workspace_id": workspace_id,
+                    "project_id": project_id,
+                    "source_id": source["id"],
+                    "user_id": principal.id,
+                    "trigger": "manual",
+                    "status": "completed",
+                    "started_at": now,
+                    "completed_at": now,
+                    "findings_total": len(assessment.findings),
+                    "coverage": coverage,
+                },
+                [],
+            )
+        except Exception:
+            await self._quota.refund(principal.id, consumed["key"])
+            raise
 
         saved = await self._repo.save_findings(scan, assessment.findings)
         evidence_rows = [
@@ -627,6 +675,7 @@ class ScanService:
         ref: str | None = None,
         scanners: list[str] | None = None,
         semgrep: dict[str, Any] | None = None,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         """Import a repository archive through the read-only GitHub App.
 
@@ -699,25 +748,35 @@ class ScanService:
             }
         )
 
-        scan = await self._repo.create_scan(
-            {
-                "workspace_id": workspace_id,
-                "project_id": project_id,
-                "source_id": source["id"],
-                "user_id": principal.id,
-                "trigger": "manual",
-                "status": "queued",
-                "findings_total": 0,
-                "coverage": {
-                    "scanners": {},
-                    "tool_runs": [],
-                    "technologies": [],
-                    "limitations": [],
-                    "requested": requested,
-                },
-            },
-            kinds,
+        consumed = await self._quota.consume(
+            principal.id,
+            route="github_import",
+            request_id=request_id,
+            workspace_id=workspace_id,
         )
+        try:
+            scan = await self._repo.create_scan(
+                {
+                    "workspace_id": workspace_id,
+                    "project_id": project_id,
+                    "source_id": source["id"],
+                    "user_id": principal.id,
+                    "trigger": "manual",
+                    "status": "queued",
+                    "findings_total": 0,
+                    "coverage": {
+                        "scanners": {},
+                        "tool_runs": [],
+                        "technologies": [],
+                        "limitations": [],
+                        "requested": requested,
+                    },
+                },
+                kinds,
+            )
+        except Exception:
+            await self._quota.refund(principal.id, consumed["key"])
+            raise
 
         await self._repo.audit(
             {

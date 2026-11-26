@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from app.assistant import validation
 from app.assistant.store import WRITE_ROLES, AssessmentRepository
 from app.db import SupabaseError, SupabaseRest, require_member, require_role, workspace_role
+from app.quota import ScanQuota
 from app.security import Principal, get_current_user
 
 router = APIRouter()
@@ -47,6 +48,9 @@ class AssessmentCreate(BaseModel):
     title: str = Field(default="AI security assessment", max_length=160)
     ai_enabled: bool = True
     request_validation: bool = False
+    # Client-generated idempotency key, so a retried submission does not consume
+    # a second free scan.
+    request_id: str | None = Field(default=None, min_length=8, max_length=64)
     scope: ScopeBody = Field(default_factory=ScopeBody)
     authorization: AuthorizationBody = Field(default_factory=AuthorizationBody)
 
@@ -57,6 +61,11 @@ class ItemUpdate(BaseModel):
 
 def get_assessment_repo() -> AssessmentRepository:
     return AssessmentRepository()
+
+
+def get_scan_quota() -> ScanQuota:
+    """Overridden in tests; the real counter lives in PostgreSQL."""
+    return ScanQuota()
 
 
 def _store_error(exc: SupabaseError) -> HTTPException:
@@ -80,6 +89,7 @@ async def create_assessment(
     body: AssessmentCreate,
     principal: Principal = Depends(get_current_user),
     repo: AssessmentRepository = Depends(get_assessment_repo),
+    quota: ScanQuota = Depends(get_scan_quota),
 ) -> dict[str, Any]:
     role = await workspace_role(principal.token, workspace_id)
     require_role(role, WRITE_ROLES)
@@ -150,6 +160,14 @@ async def create_assessment(
             )
 
     needs_approval = bool(targets) and body.request_validation
+    # Validation is done: this is the point the job is accepted, so one scan is
+    # taken. A store failure gives it straight back.
+    consumed = await quota.consume(
+        principal.id,
+        route="security_assessment",
+        request_id=body.request_id,
+        workspace_id=workspace_id,
+    )
     try:
         assessment = await repo.create(
             {
@@ -175,7 +193,11 @@ async def create_assessment(
             }
         )
     except SupabaseError as exc:
+        await quota.refund(principal.id, consumed["key"])
         raise _store_error(exc) from exc
+    except Exception:
+        await quota.refund(principal.id, consumed["key"])
+        raise
 
     return {
         "assessment": assessment,
