@@ -8,7 +8,11 @@ import {
   toScanSelection,
   type ScanSelectionState,
 } from "@/components/app/ScanSelectionFields";
-import { createApiClient, type ScanRecord } from "@/lib/api/client";
+import {
+  createApiClient,
+  newRequestId,
+  type ScanRecord,
+} from "@/lib/api/client";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 type Props = {
@@ -67,7 +71,9 @@ export function AssessmentSourceForm({ workspaceId, projectId }: Props) {
       projectId,
       uploaded.data.source.id,
       "manual",
-      toScanSelection(selection),
+      // One stable key per submit: a retry or double-click cannot spend a
+      // second scan.
+      { ...toScanSelection(selection), request_id: newRequestId() },
     );
     if (created.error) {
       setError(created.error.message);

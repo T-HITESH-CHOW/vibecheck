@@ -7,7 +7,7 @@ import { safeNextPath } from "@/lib/safe-next";
 
 /** Routes that require a session. Everything else is public — including /scan,
  * which is readable signed out and asks for an account when a scan starts. */
-const PROTECTED_PREFIXES = ["/app", "/invite"];
+const PROTECTED_PREFIXES = ["/app", "/invite", "/scan"];
 
 /** Routes that should bounce an already-signed-in visitor.
  *

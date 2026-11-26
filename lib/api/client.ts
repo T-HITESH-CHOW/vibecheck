@@ -2,6 +2,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { backendOrigin } from "@/lib/backend/origin";
 
+/** A client-side idempotency key for one assessment submission. */
+export function newRequestId(): string {
+  const webCrypto = globalThis.crypto;
+  if (webCrypto && typeof webCrypto.randomUUID === "function") {
+    return webCrypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 /**
  * Single typed client for the VibeCheck FastAPI backend.
  *
@@ -242,6 +251,8 @@ export interface ScannerRun {
 
 export type ScanSelection = {
   scanners?: string[];
+  /** Idempotency key: a retried submission does not spend a second scan. */
+  request_id?: string;
   semgrep?: {
     enabled: boolean;
     depth: "light" | "standard" | "deep";
@@ -895,7 +906,14 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<AssessmentResult>(
         "POST",
         `/v1/workspaces/${encodeURIComponent(workspaceId)}/url-assessment`,
-        { body: JSON.stringify({ project_id: projectId, source_url: sourceUrl }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+        {
+          body: JSON.stringify({
+            project_id: projectId,
+            source_url: sourceUrl,
+            request_id: newRequestId(),
+          }),
+          timeoutMs: LONG_REQUEST_TIMEOUT_MS,
+        },
       );
     },
 
@@ -951,8 +969,28 @@ export function createApiClient(supabase: SupabaseClient) {
       return authed<{ scan: ScanRecord; verification_run: Record<string, unknown> }>(
         "POST",
         `/v1/findings/${encodeURIComponent(findingId)}/verify`,
-        { body: JSON.stringify({ source_id: sourceId }), timeoutMs: LONG_REQUEST_TIMEOUT_MS },
+        {
+          body: JSON.stringify({
+            source_id: sourceId,
+            request_id: newRequestId(),
+          }),
+          timeoutMs: LONG_REQUEST_TIMEOUT_MS,
+        },
       );
+    },
+
+    /** The caller's free scan allowance, read from the database. */
+    async scanAllowance() {
+      return authed<{
+        quota: {
+          limit: number;
+          used: number;
+          remaining: number;
+          locked: boolean;
+          reset_at: string | null;
+          server_time: string | null;
+        };
+      }>("GET", "/v1/quota");
     },
 
     // ---------------------------------------------------------------- V2
@@ -1698,6 +1736,7 @@ export interface SecurityAssessmentCreate {
   title?: string;
   ai_enabled?: boolean;
   request_validation?: boolean;
+  request_id?: string;
   scope?: {
     targets: string[];
     allowed_paths: string[];

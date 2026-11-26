@@ -9,7 +9,9 @@ import {
   SeverityDot,
   StatCard,
 } from "@/components/app/ui";
+import { ScanAllowanceCard } from "@/components/app/ScanAllowanceCard";
 import { requireSession } from "@/lib/data/context";
+import { readScanQuota } from "@/lib/quota";
 
 export const metadata = { title: "Overview" };
 
@@ -102,6 +104,10 @@ export default async function DashboardPage() {
   const reports = { total: reportsRes.count ?? 0 };
   const openFindings = { total: openRes.count ?? 0 };
 
+  // Read-only: the counter is advanced only when a scan is accepted. If the
+  // migration is missing this returns an explicit error, never a fake "3 of 3".
+  const quota = await readScanQuota(supabase);
+
   const schemaMissing = Boolean(
     projectsRes.error ?? scansRes.error ?? reportsRes.error ?? openRes.error,
   );
@@ -148,6 +154,8 @@ export default async function DashboardPage() {
           </>
         }
       />
+
+      <ScanAllowanceCard state={quota.state} error={quota.error} />
 
       <section className="mb-5 panel p-4">
         <p className="mono-sm mb-2 text-ash">Quick actions</p>

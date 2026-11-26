@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, Pill, SetupNotice } from "@/components/app/ui";
 import {
   createApiClient,
+  newRequestId,
   type AssessmentClassification,
   type AssessmentItem,
   type AssessmentItemStatus,
@@ -162,6 +163,7 @@ export function SecurityAssessmentPanel({
       title,
       ai_enabled: aiEnabled,
       request_validation: requestValidation,
+      request_id: newRequestId(),
       scope: {
         targets: targets
           .split(/[\s,]+/)

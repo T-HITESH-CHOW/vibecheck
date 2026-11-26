@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 
+import {
+  consumeScanQuota,
+  refundScanQuota,
+  type ScanQuotaState,
+} from "@/lib/quota";
 import { ScanError, runUrlScan } from "@/lib/scan/runner";
+import { getSupabaseServerClient } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,28 +37,32 @@ function rateLimited(key: string): boolean {
   return false;
 }
 
+function errorResponse(
+  message: string,
+  status: number,
+  quota?: ScanQuotaState,
+) {
+  return NextResponse.json(
+    quota ? { status: "error", message, quota } : { status: "error", message },
+    { status },
+  );
+}
+
 export async function POST(request: Request) {
   const forwarded = request.headers.get("x-forwarded-for") ?? "";
   const ip = forwarded.split(",")[0]?.trim() || "local";
 
   if (rateLimited(ip)) {
-    return NextResponse.json(
-      {
-        status: "error",
-        message:
-          "Too many scans from this address. Wait a few minutes before scanning again.",
-      },
-      { status: 429 },
+    return errorResponse(
+      "Too many scans from this address. Wait a few minutes before scanning again.",
+      429,
     );
   }
 
   if (active >= MAX_CONCURRENT) {
-    return NextResponse.json(
-      {
-        status: "error",
-        message: "Two scans are already running. Try again in a moment.",
-      },
-      { status: 429 },
+    return errorResponse(
+      "Two scans are already running. Try again in a moment.",
+      429,
     );
   }
 
@@ -60,40 +70,79 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json(
-      { status: "error", message: "Send a JSON body with a url field." },
-      { status: 400 },
-    );
+    return errorResponse("Send a JSON body with a url field.", 400);
   }
 
   const url =
     typeof body === "object" && body !== null && "url" in body
       ? (body as { url?: unknown }).url
       : undefined;
+  const rawRequestId =
+    typeof body === "object" && body !== null && "requestId" in body
+      ? (body as { requestId?: unknown }).requestId
+      : undefined;
+  const requestId =
+    typeof rawRequestId === "string" &&
+    rawRequestId.length >= 8 &&
+    rawRequestId.length <= 64
+      ? rawRequestId
+      : null;
 
   if (typeof url !== "string" || !url.trim()) {
-    return NextResponse.json(
-      { status: "error", message: "Enter a URL to scan." },
-      { status: 400 },
+    return errorResponse("Enter a URL to scan.", 400);
+  }
+
+  // The allowance is checked before any work starts. The database does the
+  // counting (row-locked), so firing several requests at once cannot spend more
+  // than the account has.
+  let supabase;
+  try {
+    supabase = await getSupabaseServerClient();
+  } catch {
+    return errorResponse(
+      "Scanning needs a signed-in session. Sign in and try again.",
+      401,
     );
+  }
+
+  const consumed = await consumeScanQuota(supabase, {
+    requestId,
+    route: "url_scan",
+  });
+  if (!consumed.ok) {
+    return errorResponse(consumed.message, consumed.status, consumed.state);
   }
 
   active += 1;
   try {
     const result = await runUrlScan(url);
-    return NextResponse.json({ status: "ok", ...result });
+    return NextResponse.json({
+      status: "ok",
+      ...result,
+      quota: consumed.state,
+    });
   } catch (error) {
+    // Nothing was accepted into a job, so the scan is given back. A failing
+    // target never costs the user one of their three.
+    await refundScanQuota(supabase, consumed.key);
+
     if (error instanceof ScanError) {
-      return NextResponse.json(
-        { status: "error", message: error.message },
-        { status: error.status },
-      );
+      return errorResponse(error.message, error.status, {
+        ...consumed.state,
+        used: Math.max(consumed.state.used - 1, 0),
+        remaining: Math.min(consumed.state.remaining + 1, consumed.state.limit),
+        locked: false,
+        resetAt: null,
+      });
     }
     console.error("[scan] unexpected failure", error);
-    return NextResponse.json(
-      { status: "error", message: "The scan failed unexpectedly." },
-      { status: 500 },
-    );
+    return errorResponse("The scan failed unexpectedly.", 500, {
+      ...consumed.state,
+      used: Math.max(consumed.state.used - 1, 0),
+      remaining: Math.min(consumed.state.remaining + 1, consumed.state.limit),
+      locked: false,
+      resetAt: null,
+    });
   } finally {
     active -= 1;
   }

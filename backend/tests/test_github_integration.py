@@ -21,6 +21,7 @@ from fastapi import HTTPException
 
 from app.integrations import github as gh
 from app.service import ScanService
+from tests.quota_fakes import AllowAllQuota
 
 
 @pytest.fixture(scope="module")
@@ -197,7 +198,7 @@ async def test_import_is_refused_when_the_app_is_unconfigured(monkeypatch):
     monkeypatch.setattr(gh.GitHubApp, "from_settings", classmethod(lambda cls: gh.GitHubApp()))
 
     repo = FakeRepo()
-    service = ScanService(repo=repo)
+    service = ScanService(repo=repo, quota=AllowAllQuota())
 
     with pytest.raises(HTTPException) as exc:
         await service.import_github_repository(
@@ -227,7 +228,7 @@ async def test_import_stores_a_github_source_and_queues_a_scan(monkeypatch, tmp_
     monkeypatch.setattr("app.service.store_source", lambda *a, **k: str(tmp_path / "a.zip"))
 
     repo = FakeRepo()
-    service = ScanService(repo=repo)
+    service = ScanService(repo=repo, quota=AllowAllQuota())
 
     result = await service.import_github_repository(
         _principal(),

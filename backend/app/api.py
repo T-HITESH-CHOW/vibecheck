@@ -22,6 +22,7 @@ from app.api_v6 import router as v6_router
 from app.config import settings
 from app.db import SupabaseError, close_client
 from app.observability import TimingMiddleware
+from app.quota import ScanQuota
 from app.scanners.health import clear_cache, scanner_status, scanner_statuses
 from app.scanners.registry import availability
 from app.security import Principal, get_current_user
@@ -93,6 +94,9 @@ class ScanCreate(BaseModel):
     project_id: str = Field(min_length=1, max_length=64)
     source_id: str = Field(min_length=1, max_length=64)
     trigger: str = Field(default="manual", pattern=r"^(manual|push|scheduled)$")
+    # Client-generated idempotency key: a retried POST with the same value is
+    # refused instead of consuming a second scan.
+    request_id: str | None = Field(default=None, min_length=8, max_length=64)
     # Omitted means every registry scanner runs, which is the existing
     # behaviour. A list selects the checks this assessment is allowed to claim.
     scanners: list[str] | None = Field(default=None, max_length=10)
@@ -101,11 +105,13 @@ class ScanCreate(BaseModel):
 
 class VerificationCreate(BaseModel):
     source_id: str = Field(min_length=1, max_length=64)
+    request_id: str | None = Field(default=None, min_length=8, max_length=64)
 
 
 class UrlAssessmentCreate(BaseModel):
     project_id: str = Field(min_length=1, max_length=64)
     source_url: str = Field(min_length=4, max_length=2048)
+    request_id: str | None = Field(default=None, min_length=8, max_length=64)
 
 
 class GitHubImportCreate(BaseModel):
@@ -115,6 +121,7 @@ class GitHubImportCreate(BaseModel):
     ref: str | None = Field(default=None, max_length=200, pattern=r"^[A-Za-z0-9._/-]+$")
     scanners: list[str] | None = Field(default=None, max_length=10)
     semgrep: SemgrepOptions | None = None
+    request_id: str | None = Field(default=None, min_length=8, max_length=64)
 
 
 class GitHubInstallationCreate(BaseModel):
@@ -134,6 +141,11 @@ class ReportCreate(BaseModel):
 def get_scan_service() -> ScanService:
     """Overridden in tests; a real instance talks to Supabase."""
     return ScanService()
+
+
+def get_scan_quota() -> ScanQuota:
+    """Overridden in tests; the real allowance lives in PostgreSQL."""
+    return ScanQuota()
 
 
 @app.exception_handler(ArchiveError)
@@ -253,6 +265,7 @@ async def create_scan(
         trigger=body.trigger,
         scanners=body.scanners,
         semgrep=body.semgrep.model_dump() if body.semgrep else None,
+        request_id=body.request_id,
     )
     return {"scan": scan}
 
@@ -280,6 +293,19 @@ async def get_scan(
         params={"scan_id": f"eq.{scan_id}", "select": "*", "order": "kind.asc"},
     )
     return {"scan": rows[0], "jobs": jobs}
+
+
+@app.get("/v1/quota")
+async def scan_allowance(
+    principal: Principal = Depends(get_current_user),
+    quota: ScanQuota = Depends(get_scan_quota),
+) -> dict[str, Any]:
+    """The caller's free scan allowance.
+
+    Computed from the database clock, never from a client timestamp, and scoped
+    to the verified user id so a workspace switch cannot change the answer.
+    """
+    return {"quota": await quota.allowance(principal.id)}
 
 
 @app.post("/v1/scans/{scan_id}/cancel")
@@ -342,7 +368,9 @@ async def verify_finding(
     principal: Principal = Depends(get_current_user),
     service: ScanService = Depends(get_scan_service),
 ) -> dict[str, Any]:
-    return await service.request_verification(principal, finding_id, body.source_id)
+    return await service.request_verification(
+        principal, finding_id, body.source_id, request_id=body.request_id
+    )
 
 
 WRITE_ROLES = {"owner", "admin", "analyst", "developer"}
@@ -367,6 +395,7 @@ async def assess_website_url(
         workspace_id=workspace_id,
         project_id=body.project_id,
         source_url=body.source_url,
+        request_id=body.request_id,
     )
 
 
@@ -426,6 +455,7 @@ async def import_github_repository(
         ref=body.ref,
         scanners=body.scanners,
         semgrep=body.semgrep.model_dump() if body.semgrep else None,
+        request_id=body.request_id,
     )
 
 

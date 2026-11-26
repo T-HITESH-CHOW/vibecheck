@@ -12,8 +12,11 @@ export const config = {
      * Refresh sessions on application and auth routes only. Static assets and
      * the marketing pages skip the middleware entirely.
      */
-    "/app/:path*",
-    /* Real scans are gated: without this the route runs unauthenticated. */
+        "/app/:path*",
+    /* The scanner is product functionality, not marketing: it needs a session
+     * and sends signed-out visitors to /login?next=/scan. */
+    "/scan",
+    /* Real scans are gated: without this the route runs unauthenticated. */
     "/api/scan/:path*",
     "/login",
     "/register",

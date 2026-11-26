@@ -611,6 +611,8 @@ class FakeAssessmentRepo:
 def client(monkeypatch):
     from app.api import app
     from app.api_v5 import get_assessment_repo as dep
+    from app.api_v5 import get_scan_quota as quota_dep
+    from tests.quota_fakes import AllowAllQuota
 
     repo = FakeAssessmentRepo()
 
@@ -631,6 +633,7 @@ def client(monkeypatch):
         id="11111111-1111-1111-1111-111111111111", email="owner@example.com", token="t"
     )
     app.dependency_overrides[dep] = lambda: repo
+    app.dependency_overrides[quota_dep] = lambda: AllowAllQuota()
     with TestClient(app) as test_client:
         test_client.repo = repo  # type: ignore[attr-defined]
         yield test_client
