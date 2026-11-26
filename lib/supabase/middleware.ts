@@ -5,9 +5,12 @@ import { USER_EMAIL_HEADER, USER_ID_HEADER } from "@/lib/auth/headers";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabaseConfigProblem } from "@/lib/env";
 import { safeNextPath } from "@/lib/safe-next";
 
-/** Routes that require a session. Everything else is public — including /scan,
- * which is readable signed out and asks for an account when a scan starts. */
-const PROTECTED_PREFIXES = ["/app", "/invite", "/scan"];
+/** Routes that require a session.
+ *
+ * `/scan` is product functionality, not marketing: the scanner sends evidence to
+ * the backend, so a signed-out visitor is redirected with `?next=/scan` instead
+ * of seeing a form that cannot run. `/workspace` is an alias for the console. */
+const PROTECTED_PREFIXES = ["/app", "/invite", "/scan", "/workspace"];
 
 /** Routes that should bounce an already-signed-in visitor.
  *

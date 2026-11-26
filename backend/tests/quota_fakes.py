@@ -1,5 +1,9 @@
 """Quota test doubles.
 
+The allowance is a calendar day in Asia/Kolkata: the rows below store the IST
+``day`` the count belongs to, and a different day means a fresh allowance. The
+clock is injectable so the midnight boundary can be tested without waiting.
+
 The SQL state machine itself is exercised against PostgreSQL in
 ``backend/tests/sql/quota_check.mjs``. These doubles are for the service and
 HTTP wiring tests: they record consumption, can be locked, and can fail.
@@ -11,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
+
+from app.quota import next_reset, scan_day
 
 
 class AllowAllQuota:
@@ -71,7 +77,6 @@ class InMemoryQuota:
     """
 
     LIMIT = 3
-    WINDOW = timedelta(hours=12)
 
     def __init__(self, now=None) -> None:
         self.now = now or (lambda: datetime.now(timezone.utc))
@@ -80,16 +85,11 @@ class InMemoryQuota:
         self.refunded: list[str] = []
 
     def _row(self, user_id: str) -> dict[str, Any]:
-        row = self._rows.setdefault(
-            user_id,
-            {"used": 0, "exhausted_at": None, "reset_at": None},
-        )
-        if row["used"] >= self.LIMIT:
-            exhausted = row["exhausted_at"] or self.now()
-            row["exhausted_at"] = exhausted
-            row["reset_at"] = exhausted + self.WINDOW
-            if self.now() >= row["reset_at"]:
-                row.update(used=0, exhausted_at=None, reset_at=None)
+        today = scan_day(self.now())
+        row = self._rows.setdefault(user_id, {"used": 0, "day": today})
+        if row["day"] != today:
+            # A new IST day is a fresh allowance; the previous day is discarded.
+            row.update(used=0, day=today)
         return row
 
     def state(self, user_id: str) -> dict[str, Any]:
@@ -99,7 +99,8 @@ class InMemoryQuota:
             "used": row["used"],
             "remaining": max(self.LIMIT - row["used"], 0),
             "locked": row["used"] >= self.LIMIT,
-            "reset_at": row["reset_at"].isoformat() if row["reset_at"] else None,
+            # Always the next IST midnight, matching the SQL functions.
+            "reset_at": next_reset(self.now()).isoformat(),
             "server_time": self.now().isoformat(),
         }
 
@@ -122,10 +123,6 @@ class InMemoryQuota:
             return {**self.state(user_id), "accepted": False, "duplicate": False}
 
         row["used"] += 1
-        row["exhausted_at"] = self.now() if row["used"] >= self.LIMIT else None
-        row["reset_at"] = (
-            self.now() + self.WINDOW if row["used"] >= self.LIMIT else None
-        )
         self._keys.setdefault(user_id, set()).add(key)
         return {
             **self.state(user_id),
@@ -142,15 +139,13 @@ class InMemoryQuota:
         keys.discard(key)
         row = self._rows[user_id]
         row["used"] = max(row["used"] - 1, 0)
-        row["exhausted_at"] = None if row["used"] < self.LIMIT else row["exhausted_at"]
-        row["reset_at"] = None if row["used"] < self.LIMIT else row["reset_at"]
 
 
 class LockedQuota:
     """A user whose three scans are used and whose window has not elapsed."""
 
     def __init__(self) -> None:
-        self.reset_at = datetime.now(timezone.utc) + timedelta(hours=11, minutes=42)
+        self.reset_at = next_reset()
 
     def state(self) -> dict[str, Any]:
         return {
@@ -168,7 +163,8 @@ class LockedQuota:
     async def consume(self, user_id: str, **_: Any) -> dict[str, Any]:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,
-            "Your free scans are used. Your next 3 scans will be available in 11h 42m.",
+            "You've used all 3 free scans for today. Your next 3 scans become "
+            "available at midnight IST.",
         )
 
     async def refund(self, user_id: str, key: str) -> None:

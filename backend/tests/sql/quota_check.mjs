@@ -1,10 +1,15 @@
 /**
- * Migration-level test for the free scan allowance.
+ * Migration-level test for the daily free scan allowance.
  *
  * Runs the real SQL from supabase/migrations/20261124000000_scan_allowance.sql
- * against PGlite (PostgreSQL compiled to WASM), with a minimal auth shim. The
- * point is to exercise the deployed function bodies, not a Python mirror of
- * them.
+ * and 20261127000000_scan_quota_daily_ist.sql against PGlite (PostgreSQL compiled
+ * to WASM), with a minimal auth shim. The point is to exercise the deployed
+ * function bodies, not a Python mirror of them.
+ *
+ * The allowance is a calendar day in Asia/Kolkata (UTC+05:30, no DST), so the
+ * reset instant is always 18:30 UTC on the previous UTC date. The timezone edge
+ * cases below use fixed timestamps through the SQL helpers; the day rollover is
+ * simulated by moving the stored cycle_day to yesterday rather than waiting.
  *
  * PGlite is a single-connection database, so true concurrent transactions are
  * not simulated here. Serialization relies on `select ... for update` in
@@ -23,9 +28,11 @@ import { dirname, join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const migration = readFileSync(
-  join(here, "../../../supabase/migrations/20261124000000_scan_allowance.sql"),
-  "utf8",
+const migrations = [
+  "20261124000000_scan_allowance.sql",
+  "20261127000000_scan_quota_daily_ist.sql",
+].map((name) =>
+  readFileSync(join(here, "../../../supabase/migrations/", name), "utf8"),
 );
 
 const db = new PGlite();
@@ -35,10 +42,24 @@ function check(label, actual, expected) {
   const ok = JSON.stringify(actual) === JSON.stringify(expected);
   if (!ok) {
     failures += 1;
-    console.error(`FAIL ${label}\n  expected ${JSON.stringify(expected)}\n  actual   ${JSON.stringify(actual)}`);
+    console.error(
+      `FAIL ${label}\n  expected ${JSON.stringify(expected)}\n  actual   ${JSON.stringify(actual)}`,
+    );
   } else {
     console.log(`ok   ${label}`);
   }
+}
+
+/** The next IST midnight after `now`, as an ISO UTC string. */
+function nextIstMidnightUtc(now = new Date()) {
+  const offsetMs = (5 * 60 + 30) * 60 * 1000;
+  const local = new Date(now.getTime() + offsetMs);
+  const midnightLocalMs = Date.UTC(
+    local.getUTCFullYear(),
+    local.getUTCMonth(),
+    local.getUTCDate() + 1,
+  );
+  return new Date(midnightLocalMs - offsetMs).toISOString();
 }
 
 async function asUser(userId) {
@@ -62,6 +83,17 @@ async function consume(key) {
   return rows[0].state;
 }
 
+/** IST calendar day and the reset instant for a fixed UTC timestamp. */
+async function istBoundary(iso) {
+  const { rows } = await db.query(
+    `select public.scan_quota_ist_date($1::timestamptz)::text as day,
+            to_char(public.scan_quota_reset_at($1::timestamptz) at time zone 'UTC',
+                    'YYYY-MM-DD"T"HH24:MI:SS"Z"') as reset`,
+    [iso],
+  );
+  return rows[0];
+}
+
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const USER_B = "22222222-2222-4222-8222-222222222222";
 
@@ -71,7 +103,7 @@ await db.exec(`
   create or replace function auth.uid() returns uuid
     language sql stable
     as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-  -- Minimal stand-ins for objects the migration references.
+  -- Minimal stand-ins for objects the migrations reference.
   create table if not exists public.workspaces (id uuid primary key);
   do $$ begin
     if not exists (select 1 from pg_roles where rolname = 'authenticated') then
@@ -83,8 +115,46 @@ await db.exec(`
   end $$;
 `);
 
-await db.exec(migration);
+for (const migration of migrations) {
+  await db.exec(migration);
+}
 await db.exec(`insert into auth.users (id) values ('${USER_A}'), ('${USER_B}');`);
+
+/* ------------------------------------------------- timezone boundary checks */
+
+check("23:59 IST is still the same IST day", await istBoundary("2026-11-26T18:29:00Z"), {
+  day: "2026-11-26",
+  reset: "2026-11-26T18:30:00Z",
+});
+check("00:00 IST is the next IST day", await istBoundary("2026-11-26T18:30:00Z"), {
+  day: "2026-11-27",
+  reset: "2026-11-27T18:30:00Z",
+});
+check("00:01 IST is still the new day", await istBoundary("2026-11-26T18:31:00Z"), {
+  day: "2026-11-27",
+  reset: "2026-11-27T18:30:00Z",
+});
+// The UTC date is still 2026-11-26 at 00:01 IST on the 27th: the allowance must
+// follow IST, not the UTC date.
+check(
+  "IST day differs from the UTC day",
+  (await istBoundary("2026-11-26T18:31:00Z")).day,
+  "2026-11-27",
+);
+// 2026-03-08 is when US daylight saving starts, 2026-11-01 when it ends. IST has
+// no DST, so midnight stays at 18:30 UTC on both dates.
+check(
+  "DST start elsewhere does not move IST midnight",
+  await istBoundary("2026-03-08T18:29:00Z"),
+  { day: "2026-03-08", reset: "2026-03-08T18:30:00Z" },
+);
+check(
+  "DST end elsewhere does not move IST midnight",
+  await istBoundary("2026-11-01T18:30:00Z"),
+  { day: "2026-11-02", reset: "2026-11-02T18:30:00Z" },
+);
+
+/* ------------------------------------------------------------ daily allowance */
 
 await asUser(USER_A);
 check("new account starts at 3", (await allowance()).remaining, 3);
@@ -100,12 +170,21 @@ check("second scan leaves 1", second.remaining, 1);
 const third = await consume("req-3");
 check("third scan leaves 0", third.remaining, 0);
 check("third scan locks", third.locked, true);
-check("third scan starts the window", typeof third.reset_at, "string");
+check(
+  "third scan reports the next IST midnight",
+  new Date(third.reset_at).toISOString(),
+  nextIstMidnightUtc(),
+);
 
 const fourth = await consume("req-4");
 check("fourth scan rejected", fourth.accepted, false);
 check("fourth scan stays 0", fourth.remaining, 0);
-check("fourth scan locked", fourth.locked, true);
+check("fourth scan is locked", fourth.locked, true);
+check(
+  "the lock names the same reset instant",
+  new Date(fourth.reset_at).toISOString(),
+  nextIstMidnightUtc(),
+);
 
 check("allowance is 0 while locked", (await allowance()).remaining, 0);
 check("allowance reports locked", (await allowance()).locked, true);
@@ -135,40 +214,47 @@ check(
   beforeDuplicate.used,
 );
 
-// A refund returns the scan (failed before the job was accepted).
+// A refund returns the scan (failure before the job was accepted).
 await db.query("select public.refund_scan_quota(null, 'req-3')");
 check("refund leaves 1", (await allowance()).remaining, 1);
 
-// Nothing resets before the 12 hour window ends.
-check("still locked before 12h", (await allowance()).remaining, 1);
 const reConsume = await consume("req-5");
 check("refunded scan can be taken again", reConsume.remaining, 0);
 
 const early = await consume("req-6");
-check("locked again before 12h", early.accepted, false);
+check("locked again on the same day", early.accepted, false);
 
-// Move the database clock's reference: 12 hours after the third scan. This is
-// the same row the function reads, so no wait is needed.
+// A new IST day: move the stored day back one and the next request starts fresh,
+// exactly as it would after midnight. No waiting.
 await db.query(
-  "update public.scan_quotas set exhausted_at = now() - interval '12 hours 1 minute' where user_id = $1",
+  "update public.scan_quotas set cycle_day = public.scan_quota_ist_date(now()) - 1 where user_id = $1",
   [USER_A],
 );
-// The read-only view reports the elapsed cycle as available again (it does not
-// mutate the row; consume applies the rollover).
-check("allowance shows the restored window", (await allowance()).remaining, 3);
-check("restored window is unlocked", (await allowance()).locked, false);
+check("yesterday's row reads as a fresh allowance", (await allowance()).remaining, 3);
+check("fresh allowance is unlocked", (await allowance()).locked, false);
 
-const afterWindow = await consume("req-7");
-check("reset after 12h", afterWindow.accepted, true);
-check("reset restores 3 then consumes 1", afterWindow.remaining, 2);
-check("new cycle is unlocked", afterWindow.locked, false);
+const afterDay = await consume("req-7");
+check("new day accepts the first scan", afterDay.accepted, true);
+check("new day leaves 2", afterDay.remaining, 2);
+check("new day is unlocked", afterDay.locked, false);
+check(
+  "new day resets at the next IST midnight",
+  new Date(afterDay.reset_at).toISOString(),
+  nextIstMidnightUtc(),
+);
 
-// The next cycle begins when this allowance is exhausted, not on a fixed
-// schedule from the first cycle.
+// The same day ends again with its own third scan; the reset does not drift.
 await consume("req-8");
 const cycleEnd = await consume("req-9");
-check("second cycle locks at its own third scan", cycleEnd.locked, true);
-check("second cycle starts a new window", typeof cycleEnd.reset_at, "string");
+check("the day locks at its third scan", cycleEnd.locked, true);
+check(
+  "the new day's limit has its own reset",
+  new Date(cycleEnd.reset_at).toISOString(),
+  nextIstMidnightUtc(),
+);
+
+// Unused scans do not carry over: two consumed today, a new day is three, not
+// five. (Implicit above: the fresh day started at 3 after a locked day.)
 
 // Failures before acceptance: refund is idempotent.
 await asUser(USER_A);

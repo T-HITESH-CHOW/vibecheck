@@ -3,12 +3,13 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 /**
- * Free scan allowance (3 per account, restored 12 hours after exhaustion).
+ * Free scan allowance (3 per account per calendar day in Asia/Kolkata).
  *
  * All arithmetic happens inside PostgreSQL:
  *   * `consume_scan_quota` takes a row lock, so concurrent requests cannot both
  *     spend the last scan;
- *   * the reset window uses the database clock, never the browser's;
+ *   * the day boundary is the IST calendar date derived from the database clock,
+ *     never the browser's clock and never a 12-hour window;
  *   * the counter is keyed by auth.uid(), so it is one allowance per account,
  *     regardless of workspace, project or device.
  *
@@ -21,14 +22,14 @@ export type ScanQuotaState = {
   used: number;
   remaining: number;
   locked: boolean;
-  /** ISO timestamp from the database: when the next 3 scans unlock. */
+  /** ISO timestamp from the database: the next midnight IST. */
   resetAt: string | null;
   /** ISO timestamp from the database: the reference for the countdown. */
   serverTime: string | null;
 };
 
 export const QUOTA_UNAVAILABLE =
-  "The free scan allowance is not available on this deployment. Apply supabase/migrations/20261124000000_scan_allowance.sql.";
+  "The free scan allowance is not available on this deployment. Apply supabase/migrations/20261124000000_scan_allowance.sql and 20261127000000_scan_quota_daily_ist.sql.";
 
 type RawQuota = {
   limit?: unknown;
@@ -57,7 +58,7 @@ function asState(value: unknown): ScanQuotaState | null {
 
 export function quotaUnavailableMessage(state: ScanQuotaState): string {
   const window = remainingWindow(state);
-  return `Your free scans are used. Your next ${state.limit} scans will be available in ${window}.`;
+  return `You've used all ${state.limit} free scans for today. Your next ${state.limit} scans become available at midnight IST (in ${window}).`;
 }
 
 /** "11h 42m", computed from two database timestamps. */
@@ -140,7 +141,7 @@ export async function consumeScanQuota(
       status: 429,
       message: state
         ? quotaUnavailableMessage(state)
-        : "Your free scans are used. Try again once the 12 hour window ends.",
+        : "You've used all 3 free scans for today. They reset at midnight IST.",
       ...(state ? { state } : {}),
     };
   }

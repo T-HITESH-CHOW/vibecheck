@@ -16,6 +16,8 @@ export const config = {
     /* The scanner is product functionality, not marketing: it needs a session
      * and sends signed-out visitors to /login?next=/scan. */
     "/scan",
+    /* The console alias; it redirects to /app, which is gated as well. */
+    "/workspace",
     /* Real scans are gated: without this the route runs unauthenticated. */
     "/api/scan/:path*",
     "/login",

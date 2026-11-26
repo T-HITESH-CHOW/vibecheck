@@ -336,55 +336,62 @@ class ScanService:
         if not project or project.get("workspace_id") != workspace_id:
             raise HTTPException(404, "Project was not found in this workspace.")
 
-        from app.assessment import assess_url as run_assessment
-
-        assessment = await asyncio.to_thread(run_assessment, source_url)
-        if assessment.error and not assessment.status_code:
-            raise HTTPException(400, assessment.error)
-
-        source = await self._repo.create_source(
-            {
-                "workspace_id": workspace_id,
-                "project_id": project_id,
-                "kind": "url",
-                "label": (assessment.final_url or assessment.requested_url or source_url)[:120],
-                "storage_path": None,
-                "sha256": None,
-                "size_bytes": assessment.body_bytes,
-                "file_count": 0,
-                "created_by": principal.id,
-            }
-        )
-
-        limitations = list(assessment.limitations)
-        if assessment.error:
-            limitations.append(assessment.error)
-        coverage = {
-            "scanners": {
-                "web_headers": {
-                    "status": "ran" if assessment.status_code else "failed",
-                    "detail": (
-                        f"HTTP {assessment.status_code}; {len(assessment.findings)} header observations"
-                        if assessment.status_code
-                        else (assessment.error or "The target produced no response.")
-                    ),
-                }
-            },
-            "tool_runs": [],
-            "technologies": [],
-            "limitations": limitations,
-            "requested_url": assessment.requested_url,
-            "final_url": assessment.final_url,
-        }
-
-        now = utcnow()
+        # One scan is taken before any outbound request is made. A user with no
+        # allowance must not be able to make the backend fetch a target, and every
+        # failure before the scan is stored gives the scan back.
         consumed = await self._quota.consume(
             principal.id,
             route="url_assessment",
             request_id=request_id,
             workspace_id=workspace_id,
         )
+
         try:
+            from app.assessment import assess_url as run_assessment
+
+            assessment = await asyncio.to_thread(run_assessment, source_url)
+            if assessment.error and not assessment.status_code:
+                raise HTTPException(400, assessment.error)
+
+            source = await self._repo.create_source(
+                {
+                    "workspace_id": workspace_id,
+                    "project_id": project_id,
+                    "kind": "url",
+                    "label": (
+                        assessment.final_url or assessment.requested_url or source_url
+                    )[:120],
+                    "storage_path": None,
+                    "sha256": None,
+                    "size_bytes": assessment.body_bytes,
+                    "file_count": 0,
+                    "created_by": principal.id,
+                }
+            )
+
+            limitations = list(assessment.limitations)
+            if assessment.error:
+                limitations.append(assessment.error)
+            coverage = {
+                "scanners": {
+                    "web_headers": {
+                        "status": "ran" if assessment.status_code else "failed",
+                        "detail": (
+                            f"HTTP {assessment.status_code}; "
+                            f"{len(assessment.findings)} header observations"
+                            if assessment.status_code
+                            else (assessment.error or "The target produced no response.")
+                        ),
+                    }
+                },
+                "tool_runs": [],
+                "technologies": [],
+                "limitations": limitations,
+                "requested_url": assessment.requested_url,
+                "final_url": assessment.final_url,
+            }
+
+            now = utcnow()
             scan = await self._repo.create_scan(
                 {
                     "workspace_id": workspace_id,
@@ -401,6 +408,7 @@ class ScanService:
                 [],
             )
         except Exception:
+            # Nothing was accepted, so the scan is given back.
             await self._quota.refund(principal.id, consumed["key"])
             raise
 
