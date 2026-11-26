@@ -1,4 +1,4 @@
-"""Free scan allowance: 3 scans per user, restored 12 hours after exhaustion.
+"""Free scan allowance: 3 scans per account per calendar day in Asia/Kolkata.
 
 The counter is owned by PostgreSQL (see
 ``supabase/migrations/20261124000000_scan_allowance.sql``), not by this module
@@ -10,8 +10,10 @@ Why the database does the counting:
 
 * ``consume_scan_quota`` takes a row lock (``select ... for update``), so two
   concurrent requests cannot both take the last scan;
-* the reset window uses the database clock, so a wrong browser clock or a
-  changed timezone cannot unlock scans early;
+* the day boundary is the Asia/Kolkata calendar date computed by PostgreSQL
+  from ``now()``, so a wrong browser clock, a changed session timezone or a
+  daylight-saving rule elsewhere cannot unlock scans early — and there is no
+  12-hour or rolling window to explain;
 * the allowance is keyed by ``auth.users.id``, so a new workspace or project
   cannot mint scans, and one account cannot read another's counter;
 * a dedupe key makes a retried request idempotent.
@@ -19,7 +21,7 @@ Why the database does the counting:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -28,12 +30,39 @@ from fastapi import HTTPException, status
 from app.db import SupabaseError, SupabaseRest
 
 FREE_SCAN_LIMIT = 3
-RESET_HOURS = 12
+RESET_TIMEZONE = "Asia/Kolkata"
+
+#: IST is a fixed UTC+05:30 offset with no daylight saving, so the reset instant
+#: is always 18:30 UTC on the previous UTC date. No DST transition can move it.
+IST = timezone(timedelta(hours=5, minutes=30), RESET_TIMEZONE)
 
 MIGRATION_HINT = (
     "The free scan allowance is not provisioned on this deployment. Apply "
-    "supabase/migrations/20261124000000_scan_allowance.sql and retry."
+    "supabase/migrations/20261124000000_scan_allowance.sql and "
+    "supabase/migrations/20261127000000_scan_quota_daily_ist.sql, then retry."
 )
+
+
+def scan_day(at: datetime | None = None) -> date:
+    """The Asia/Kolkata calendar date of an instant.
+
+    Mirrors ``scan_quota_ist_date`` in SQL. Used by the test doubles and as the
+    reference for the next reset; production arithmetic happens in PostgreSQL.
+    """
+    return (at or datetime.now(timezone.utc)).astimezone(IST).date()
+
+
+def next_reset(at: datetime | None = None) -> datetime:
+    """The first instant of the next IST day, as a UTC timestamp.
+
+    Exactly 00:00 in Asia/Kolkata regardless of the UTC date, and identical on
+    the days other zones change their clocks.
+    """
+    local = (at or datetime.now(timezone.utc)).astimezone(IST)
+    midnight = (local + timedelta(days=1)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    return midnight.astimezone(timezone.utc)
 
 
 def _payload(value: Any) -> dict[str, Any]:
@@ -93,8 +122,9 @@ def remaining_label(reset_at: Any, server_time: Any) -> str:
 def locked_message(state: dict[str, Any]) -> str:
     window = remaining_label(state.get("reset_at"), state.get("server_time"))
     return (
-        "Your free scans are used. "
-        f"Your next {FREE_SCAN_LIMIT} scans will be available in {window}."
+        f"You've used all {FREE_SCAN_LIMIT} free scans for today. "
+        f"Your next {FREE_SCAN_LIMIT} scans become available at midnight IST "
+        f"(in {window})."
     )
 
 
@@ -114,7 +144,9 @@ def _retry_after_seconds(state: dict[str, Any]) -> int:
     reset = _as_datetime(state.get("reset_at"))
     now = _as_datetime(state.get("server_time")) or datetime.now(timezone.utc)
     if reset is None:
-        return RESET_HOURS * 3600
+        # The next IST midnight, from the database-agnostic clock helper: this is
+        # only a Retry-After fallback, never the source of truth.
+        return max(int((next_reset() - datetime.now(timezone.utc)).total_seconds()), 0)
     return max(int((reset - now).total_seconds()), 0)
 
 

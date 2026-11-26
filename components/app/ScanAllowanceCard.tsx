@@ -8,7 +8,7 @@ type AllowanceState = {
   used: number;
   remaining: number;
   locked: boolean;
-  /** Database timestamp: when the next allowance unlocks. */
+  /** Database timestamp: the next midnight IST, when the allowance resets. */
   resetAt: string | null;
   /** Database timestamp: the clock the countdown is measured against. */
   serverTime: string | null;
@@ -26,12 +26,15 @@ function windowLabel(ms: number): string {
 }
 
 /**
- * Free plan allowance.
+ * Free plan allowance: three scans per account per calendar day in Asia/Kolkata,
+ * restored at 00:00 IST.
  *
- * The numbers come from the database. The ticker only renders the remaining
- * window: it measures against the server timestamp that accompanied the state,
- * so a wrong machine clock does not change the answer. When the window ends the
- * card asks the server for a fresh state instead of granting scans locally.
+ * The numbers come from the database. The ticker only renders the remaining time
+ * until the reset: it measures against the server timestamp that accompanied the
+ * state, so a wrong machine clock does not change the answer. When the reset
+ * passes, the card asks the server for a fresh state instead of granting scans
+ * locally. Nothing stored — reports, findings, projects, evidence — is hidden
+ * when the allowance is used.
  */
 export function ScanAllowanceCard({
   state,
@@ -54,17 +57,17 @@ export function ScanAllowanceCard({
   const skew = Number.isFinite(serverAt) ? serverAt - receivedAt.current : 0;
 
   useEffect(() => {
-    if (!locked) return;
+    // One tick per second is enough for a countdown and cheap for a single card.
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [locked]);
+  }, []);
 
   const remainingMs = Number.isFinite(resetAt)
     ? resetAt - (now + skew)
     : Number.NaN;
 
   useEffect(() => {
-    if (!locked || refreshed.current) return;
+    if (refreshed.current) return;
     if (!Number.isFinite(resetAt)) return;
     const ms = resetAt - (Date.now() + skew);
     if (ms <= 0) {
@@ -72,7 +75,7 @@ export function ScanAllowanceCard({
       // The server re-evaluates with its own clock; nothing is unlocked here.
       router.refresh();
     }
-  }, [locked, now, resetAt, skew, router]);
+  }, [resetAt, skew, router]);
 
   if (error || !state) {
     return (
@@ -116,11 +119,14 @@ export function ScanAllowanceCard({
             id="scan-allowance-heading"
             className="mt-1 font-display text-[17px] tracking-[-0.02em] text-fog"
           >
-            Scans remaining:{" "}
+            Daily scans:{" "}
             <span className={locked ? "text-amber-200" : "text-lavender"}>
-              {state.remaining} / {state.limit}
+              {state.used} / {state.limit} used
             </span>
           </h2>
+          <p className="mt-1 font-mono text-[11px] text-ash">
+            Scans remaining: {state.remaining}
+          </p>
         </div>
         <span
           className={
@@ -129,7 +135,7 @@ export function ScanAllowanceCard({
               : "mono-sm border border-lavender/30 bg-violet/15 px-2 py-1 text-lavender"
           }
         >
-          {locked ? "Locked" : "Available"}
+          {locked ? "Daily limit reached" : "Available"}
         </span>
       </div>
 
@@ -139,7 +145,7 @@ export function ScanAllowanceCard({
         aria-valuemin={0}
         aria-valuemax={state.limit}
         aria-valuenow={state.remaining}
-        aria-label={`${state.remaining} of ${state.limit} free scans remaining`}
+        aria-label={`${state.used} of ${state.limit} free scans used today`}
       >
         <div
           className={
@@ -153,27 +159,37 @@ export function ScanAllowanceCard({
 
       {locked ? (
         <div className="mt-3 space-y-1">
-          <p className="text-[13px] text-fog">Your free scans are used.</p>
+          <p className="text-[13px] text-fog">
+            You&apos;ve used all {state.limit} free scans for today.
+          </p>
           <p className="font-mono text-[11px] text-ash">
+            Your next {state.limit} scans become available at midnight IST
             {Number.isFinite(remainingMs) && remainingMs > 0 ? (
               <>
-                Your next {state.limit} scans will be available in{" "}
-                <span className="text-lavender">{windowLabel(remainingMs)}</span>.
+                {" "}
+                — in <span className="text-lavender">{windowLabel(remainingMs)}</span>.
               </>
             ) : (
-              <>Your next allowance is being restored — this page will refresh.</>
+              <> — this page will refresh when the new day starts.</>
             )}
           </p>
           <p className="font-mono text-[10px] text-ash">
             Every report, finding, project and piece of evidence stays readable
-            while scanning is locked.
+            while scans are paused.
           </p>
         </div>
       ) : (
-        <p className="mt-3 font-mono text-[10.5px] text-ash">
-          Three free scans per account. Each accepted assessment uses one,
-          whether it starts from a URL, a ZIP archive or a GitHub repository.
-        </p>
+        <div className="mt-3 space-y-1">
+          <p className="font-mono text-[10.5px] text-ash">
+            Three free scans per account each day. Unused scans do not carry over.
+          </p>
+          <p className="font-mono text-[10px] text-ash">
+            Reset at midnight IST
+            {Number.isFinite(remainingMs) && remainingMs > 0
+              ? ` — in ${windowLabel(remainingMs)}.`
+              : "."}
+          </p>
+        </div>
       )}
     </section>
   );
