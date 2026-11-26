@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { AiSettingsPanel } from "@/components/app/AiSettingsPanel";
 import { EmptyState, PageHeader, Pill, SetupNotice } from "@/components/app/ui";
 import { requireSession } from "@/lib/data/context";
 
@@ -15,7 +16,7 @@ type Session = {
 };
 
 export default async function AiIntelligencePage() {
-  const { supabase, workspace } = await requireSession();
+  const { supabase, workspace, role } = await requireSession();
   if (!workspace) return null;
 
   const { data, error } = await supabase
@@ -39,6 +40,8 @@ export default async function AiIntelligencePage() {
           </Link>
         }
       />
+
+      <AiSettingsPanel workspaceId={workspace.id} canManage={role === "owner"} />
 
       {error ? (
         <SetupNotice detail={error.message} />

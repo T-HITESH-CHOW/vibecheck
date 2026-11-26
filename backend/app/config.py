@@ -77,6 +77,30 @@ class Settings:
     ai_jobs_per_poll: int = field(default_factory=lambda: _int("AI_JOBS_PER_POLL", 2))
     ai_max_attempts: int = field(default_factory=lambda: _int("AI_MAX_ATTEMPTS", 2))
 
+    # Keyless allowlist. A JSON array of reviewed provider/model entries; see
+    # app/ai/eligibility.py. Empty is the safe default: no provider is approved
+    # by installing the product, only by an operator completing a terms review.
+    ai_keyless_allowlist: str = field(
+        default_factory=lambda: _env("AI_KEYLESS_ALLOWLIST")
+    )
+    # Per-workspace limits. Free capacity is finite and shared, so these are
+    # deliberately small and configurable, never "unlimited".
+    ai_workspace_daily_limit: int = field(
+        default_factory=lambda: _int("AI_WORKSPACE_DAILY_LIMIT", 100)
+    )
+    ai_workspace_hourly_limit: int = field(
+        default_factory=lambda: _int("AI_WORKSPACE_HOURLY_LIMIT", 20)
+    )
+    ai_workspace_concurrency: int = field(
+        default_factory=lambda: _int("AI_WORKSPACE_CONCURRENCY", 2)
+    )
+    ai_max_output_tokens: int = field(
+        default_factory=lambda: _int("AI_MAX_OUTPUT_TOKENS", 900)
+    )
+    ai_request_timeout_seconds: int = field(
+        default_factory=lambda: _int("AI_REQUEST_TIMEOUT_SECONDS", 60)
+    )
+
     # GitHub App
     github_app_id: str = field(default_factory=lambda: _env("GITHUB_APP_ID"))
     github_app_slug: str = field(default_factory=lambda: _env("GITHUB_APP_SLUG"))

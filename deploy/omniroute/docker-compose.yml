@@ -1,0 +1,93 @@
+# VibeCheck — pinned OmniRoute gateway.
+#
+# Upstream publishes release branches and builds its own image; there is no
+# versioned image tag to pull. So the pin is the git ref below, and the image is
+# built locally from it. "latest"/"main" is never used.
+#
+# Only the gateway API port is published, and only on loopback. The admin
+# dashboard (DASHBOARD_PORT) is never published: it is reachable only from
+# inside the container network, which is why an operator who needs it should use
+# an SSH tunnel rather than a port mapping.
+#
+# VibeCheck's FastAPI backend must run on this same host (or reach it over a
+# private network/WireGuard/Tailscale). There is no supported configuration in
+# which this API is exposed to the public internet.
+#
+# Start:  docker compose --env-file .env up -d --build
+# Logs:   docker compose logs -f omniroute
+# Stop:   docker compose down          (data stays in ./data)
+
+name: vibecheck-omniroute
+
+services:
+  omniroute:
+    # Pinned release. Replace the ref with a commit SHA once you have cloned it
+    # (see docs/OMNIROUTE_DEPLOYMENT.md) for a fully immutable build.
+    build:
+      context: https://github.com/cheaper-inference/OmniRoute.git#release/v3.8.55
+      target: runner-base
+      args:
+        OMNIROUTE_BASE_PATH: ""
+    image: vibecheck/omniroute:3.8.55-base
+    container_name: omniroute
+    restart: unless-stopped
+    stop_grace_period: 40s
+    env_file:
+      - .env
+    environment:
+      # Persistence: SQLite and the rest of upstream's state live here.
+      DATA_DIR: /app/data
+      PORT: "20128"
+      DASHBOARD_PORT: "20128"
+      API_PORT: "20129"
+      # Loopback *inside* the container would be unreachable through a published
+      # port, so the app listens on all interfaces in its own namespace while the
+      # host mapping below binds to 127.0.0.1 only.
+      API_HOST: 0.0.0.0
+      NODE_ENV: production
+      # Mandatory: the API is never anonymous.
+      REQUIRE_API_KEY: "true"
+      AUTH_COOKIE_SECURE: "true"
+      REDIS_URL: redis://redis:6379
+      OMNIROUTE_MEMORY_MB: "1024"
+    volumes:
+      - ./data:/app/data
+    ports:
+      # Gateway API only, loopback only. 20128 (dashboard) is deliberately absent.
+      - "127.0.0.1:20129:20129"
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      redis:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    # Pinned. No host port: only the gateway reaches it, over the compose network.
+    image: docker.io/library/redis:8.6.5-alpine
+    container_name: omniroute-redis
+    restart: unless-stopped
+    command: redis-server --save 60 1 --loglevel warning
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  redis-data:
+    name: omniroute-redis-data

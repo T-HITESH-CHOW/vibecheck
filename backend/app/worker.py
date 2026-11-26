@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from app.ai.jobs import AiJobRepository, process_pending
+from app.ai.workspace_ai import WorkspaceAi
 from app.assistant.runner import process_pending as process_assessments
 from app.assistant.store import AssessmentRepository
 from app.config import settings
@@ -383,6 +384,12 @@ async def loop(once: bool = False) -> None:
 
         await run_ai_jobs()
         await run_assessments()
+        try:
+            # Workspace AI activation jobs share this loop; a missing table must
+            # not stop scanners, so failures are reported and swallowed.
+            await WorkspaceAi().process_queued()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
         if once:
             return

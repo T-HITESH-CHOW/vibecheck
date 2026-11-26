@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
+from app.api_ai import router as ai_router
 from app.api_v2 import router as v2_router
 from app.api_v3 import router as v3_router
 from app.api_v4 import router as v4_router
@@ -62,6 +63,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="VibeCheck API", version="1.0.0", lifespan=lifespan)
 
+app.include_router(ai_router)
 app.include_router(v2_router)
 app.include_router(v3_router)
 app.include_router(v4_router)

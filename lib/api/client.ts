@@ -703,6 +703,39 @@ export function createApiClient(supabase: SupabaseClient) {
   }
 
   return {
+    /**
+     * Workspace AI (OmniRoute) settings.
+     *
+     * The browser only ever talks to the VibeCheck backend. It never learns the
+     * gateway origin or key, and never chooses a model: activation is decided by
+     * the server from the reviewed allowlist.
+     */
+    async workspaceAiStatus(workspaceId: string) {
+      return authed<WorkspaceAiStatus>("GET", `/v1/workspaces/${workspaceId}/ai`);
+    },
+    async workspaceAiUsage(workspaceId: string) {
+      return authed<WorkspaceAiUsage>(
+        "GET",
+        `/v1/workspaces/${workspaceId}/ai/usage`,
+      );
+    },
+    async aiActivate(workspaceId: string, consentVersion: string) {
+      return authed<AiActivationResult>(
+        "POST",
+        `/v1/workspaces/${workspaceId}/ai/activate`,
+        {
+          body: JSON.stringify({ accepted: true, consent_version: consentVersion }),
+        },
+      );
+    },
+    async aiDisable(workspaceId: string) {
+      return authed<AiActivationResult>(
+        "POST",
+        `/v1/workspaces/${workspaceId}/ai/disable`,
+        { body: JSON.stringify({}) },
+      );
+    },
+
     async health() {
       return request<{ status: string }>("GET", "/health", { token: null });
     },
@@ -1744,6 +1777,79 @@ export interface SecurityAssessmentCreate {
     timeout_seconds: number;
   };
   authorization?: { statement: string; confirmed: boolean; confirmed_by?: string | null };
+}
+
+/** Workspace AI status as the backend reports it. Never inferred in the UI. */
+export type WorkspaceAiStatusName =
+  | "disabled"
+  | "activating"
+  | "active"
+  | "needs_attention"
+  | "no_eligible_model"
+  | "unavailable";
+
+export interface WorkspaceAiModelRef {
+  provider: string;
+  model: string;
+  key: string;
+  capabilities: string[];
+  context_chars: number | null;
+  free_category: string;
+  auth_requirement: string;
+  availability: string;
+  last_verified_at: string | null;
+  approved: boolean;
+  notes: string;
+}
+
+export interface WorkspaceAiStatus {
+  workspace_id: string;
+  status: WorkspaceAiStatusName;
+  stored_status: string;
+  status_reason: string | null;
+  consent_required: boolean;
+  consent_version: string;
+  terms_version: string;
+  consent: {
+    accepted: boolean;
+    version: string | null;
+    accepted_at: string | null;
+  };
+  eligible_models: WorkspaceAiModelRef[];
+  eligible_count: number;
+  catalogue_size: number;
+  rejected_models: Array<{ key: string; reasons: string[] }>;
+  active_model: string | null;
+  active_provider: string | null;
+  last_health_at: string | null;
+  last_health_ok: boolean | null;
+  last_health_detail: string | null;
+  activation_pending: boolean;
+  activation_job: { id: string; status: string; stage: string | null } | null;
+  limits: {
+    daily_requests: number;
+    hourly_requests: number;
+    concurrent_requests: number;
+    max_request_chars: number;
+    max_output_tokens: number;
+  };
+}
+
+export interface WorkspaceAiUsage {
+  workspace_id: string;
+  today: number;
+  last_hour: number;
+  daily_limit: number;
+  hourly_limit: number;
+  remaining_today: number;
+  measured: boolean;
+  note: string;
+}
+
+export interface AiActivationResult {
+  status: string;
+  detail: string;
+  job?: { id: string; status: string } | null;
 }
 
 export type ApiClient = ReturnType<typeof createApiClient>;
