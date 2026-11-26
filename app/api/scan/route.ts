@@ -5,6 +5,7 @@ import {
   refundScanQuota,
   type ScanQuotaState,
 } from "@/lib/quota";
+import { reportAccessToken, withReportToken } from "@/lib/scan/report-token";
 import { ScanError, runUrlScan } from "@/lib/scan/runner";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -116,9 +117,25 @@ export async function POST(request: Request) {
   active += 1;
   try {
     const result = await runUrlScan(url);
+
+    // The report lives on this host, not in a database row, so the download
+    // links are bound to the user who ran the scan. Without a token the files
+    // are not served at all.
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    const token = user ? reportAccessToken(result.id, user.id) : null;
+    const downloads = token
+      ? {
+          pdfUrl: result.pdfUrl ? withReportToken(result.pdfUrl, token) : null,
+          htmlUrl: withReportToken(result.htmlUrl, token),
+        }
+      : { pdfUrl: null, htmlUrl: "" };
+
     return NextResponse.json({
       status: "ok",
       ...result,
+      ...downloads,
       quota: consumed.state,
     });
   } catch (error) {

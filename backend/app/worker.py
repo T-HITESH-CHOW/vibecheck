@@ -24,6 +24,7 @@ from app.ai.jobs import AiJobRepository, process_pending
 from app.assistant.runner import process_pending as process_assessments
 from app.assistant.store import AssessmentRepository
 from app.config import settings
+from app.recovery import RecoveryScheduler
 from app.repository import ScanRepository, utcnow
 from app.scanners.adapters.base import ScanOptions
 from app.scanners.engine import run_source_scan
@@ -360,7 +361,14 @@ async def run_assessments() -> None:
 
 async def loop(once: bool = False) -> None:
     repo = ScanRepository()
+    # A crashed worker leaves jobs in `running`; the recovery pass puts them back
+    # on the queue (or fails them after three attempts) and closes their scans.
+    recovery = RecoveryScheduler()
     while True:
+        counts = await recovery.tick(force=once)
+        if counts and any(value > 0 for value in counts.values()):
+            print(f"[worker] recovery {counts}", flush=True)
+
         jobs = await repo.claim_jobs(settings.worker_id, limit=3)
         for job in jobs:
             try:
