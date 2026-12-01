@@ -31,6 +31,33 @@ Notes:
 - `SUPABASE_SERVICE_ROLE_KEY` belongs to the FastAPI backend only. It is not
   used by any client in this app.
 
+### 1.1 Verified deployment state (2026-11-26)
+
+Read from the Vercel project `vibecheck` (names and scopes only — no values):
+
+| Variable | Present | Scope |
+| --- | --- | --- |
+| `SUPABASE_URL` | yes | Production, Preview, Development |
+| `SUPABASE_ANON_KEY` | yes | **Production only** |
+| `NEXT_PUBLIC_SUPABASE_URL` | yes | **Production only** |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | **missing** | — |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | missing | — (accepted synonym, not required once the key above exists) |
+
+What that means in practice:
+
+- **Production signs in** because the root layout injects `SUPABASE_URL` and
+  `SUPABASE_ANON_KEY` into the page at request time, and those two exist there.
+- **Preview and Development cannot sign in at all**: they have the URL but no
+  key of any kind, so `/login` reports the missing publishable key. This is the
+  state that produces a signup failure on every preview URL.
+- Add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` with scope
+  **Production, Preview and Development**. Both the build-time path and the
+  runtime injection then agree, and previews stop depending on production-only
+  variables.
+- Production's URL and key were checked against each other: the publishable key
+  authenticates to the project at that URL (`/auth/v1/settings` → 200), so they
+  belong to the same project.
+
 ## 2. Supabase authentication settings
 
 Project: `wvdcndzdcrqussasscnx` (from the configured URL).

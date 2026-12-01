@@ -1,6 +1,18 @@
 import Link from "next/link";
 import { VibeCheckLogo } from "@/components/brand/VibeCheckLogo";
 
+/**
+ * Render the account routes per request.
+ *
+ * The Supabase URL and publishable key reach the browser through the document
+ * the root layout emits from the *runtime* environment (lib/env.ts reads them,
+ * Next only inlines the NEXT_PUBLIC_* copies at build time). Prerendering these
+ * pages bakes the "not configured" result into static HTML, so a deployment
+ * that existed before the variables were set keeps showing that error even
+ * though the running server can see them.
+ */
+export const dynamic = "force-dynamic";
+
 export default function AuthLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {

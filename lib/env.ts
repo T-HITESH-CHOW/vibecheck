@@ -5,18 +5,8 @@
  * key has no accessor in this module and must never gain one.
  */
 
-const KEY_NAMES = [
-  "NEXT_PUBLIC_SUPABASE_ANON_KEY",
-  "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY",
-  "SUPABASE_ANON_KEY",
-  "SUPABASE_PUBLISHABLE_KEY",
-] as const;
-
-const URL_NAMES = ["NEXT_PUBLIC_SUPABASE_URL", "SUPABASE_URL"] as const;
-
-function firstValue(names: readonly string[]): string {
-  for (const name of names) {
-    const value = process.env[name];
+function firstSet(...values: Array<string | undefined>): string {
+  for (const value of values) {
     if (value && value.trim()) return value.trim();
   }
   return "";
@@ -26,9 +16,24 @@ function firstValue(names: readonly string[]): string {
  * `NEXT_PUBLIC_*` is inlined at build time; the non-public names are only
  * available to the server. Both are legitimate for the URL and the publishable
  * / anon key, which are public by design and protected by row-level security.
+ *
+ * Every read below must stay a static `process.env.NAME` member expression.
+ * Next.js only inlines the exact forms it can see at build time, so a dynamic
+ * `process.env[name]` lookup leaves the browser (and edge middleware) with
+ * nothing even when the variable is configured. Non-public names become
+ * `undefined` in a client bundle, which is what the fallbacks expect.
  */
-export const SUPABASE_URL = firstValue(URL_NAMES);
-export const SUPABASE_ANON_KEY = firstValue(KEY_NAMES);
+export const SUPABASE_URL = firstSet(
+  process.env.NEXT_PUBLIC_SUPABASE_URL,
+  process.env.SUPABASE_URL,
+);
+
+export const SUPABASE_ANON_KEY = firstSet(
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
+  process.env.SUPABASE_ANON_KEY,
+  process.env.SUPABASE_PUBLISHABLE_KEY,
+);
 
 export const BACKEND_URL = (
   process.env.NEXT_PUBLIC_BACKEND_URL ??

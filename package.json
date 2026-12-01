@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "test": "node --test lib/safe-next.test.mjs lib/scan/report-token.test.ts",
     "start": "next start",
     "typecheck": "tsc --noEmit"
   },
