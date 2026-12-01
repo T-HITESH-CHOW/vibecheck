@@ -423,8 +423,16 @@ async def create_report(
 
 
 @app.get("/v1/integrations/omniroute")
-async def omniroute_status() -> dict[str, Any]:
-    """Configured is not the same as reachable; this reports both."""
+async def omniroute_status(
+    principal: Principal = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Configured is not the same as reachable; this reports both.
+
+    Signed-in only: the probe makes an authenticated outbound request to the
+    configured gateway (10s timeout), so an anonymous caller must not be able to
+    trigger it repeatedly.
+    """
+    del principal
     from app.ai.omniroute import OmniRoute
 
     return await OmniRoute().health()

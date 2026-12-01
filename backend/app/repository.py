@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from app.config import settings
 from app.db import SupabaseRest
 
 
@@ -18,8 +19,14 @@ def utcnow() -> str:
 
 
 class ScanRepository:
-    def __init__(self, db: SupabaseRest | None = None) -> None:
+    def __init__(
+        self, db: SupabaseRest | None = None, *, worker_id: str | None = None
+    ) -> None:
         self._db = db or SupabaseRest(service=True)
+        # The identity the worker claims jobs under. Completion is scoped to it,
+        # so a restarted worker (or a second one) cannot overwrite the result of
+        # a job another worker still owns.
+        self._worker_id = worker_id or settings.worker_id
 
     async def get_project(self, project_id: str) -> dict[str, Any] | None:
         rows = await self._db.select(
@@ -102,7 +109,20 @@ class ScanRepository:
         return rows or []
 
     async def finish_job(self, job_id: str, values: dict[str, Any]) -> None:
-        await self._db.update("scan_jobs", values, params={"id": f"eq.{job_id}"})
+        """Record a job result, only while this worker still owns a running job.
+
+        Without the status and lock-owner filters, a worker that stalled past the
+        recovery window could complete a job that had already been requeued and
+        claimed by someone else, overwriting their result or resurrecting a
+        cancelled job. The update matching no row is the correct outcome.
+        """
+        params: dict[str, str] = {
+            "id": f"eq.{job_id}",
+            "status": "eq.running",
+        }
+        if self._worker_id:
+            params["locked_by"] = f"eq.{self._worker_id}"
+        await self._db.update("scan_jobs", values, params=params)
 
     async def save_findings(
         self,
