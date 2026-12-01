@@ -91,6 +91,23 @@ def test_missing_token_is_401() -> None:
     assert response.status_code == 401
 
 
+def test_omniroute_status_requires_authentication() -> None:
+    """The gateway probe makes an authenticated outbound request, so an
+    anonymous caller must not be able to trigger it."""
+    app.dependency_overrides.clear()
+    with TestClient(app) as bare:
+        response = bare.get("/v1/integrations/omniroute")
+    assert response.status_code == 401
+
+
+def test_omniroute_status_never_returns_the_key(client: TestClient) -> None:
+    response = client.get("/v1/integrations/omniroute")
+    assert response.status_code == 200
+    body = response.json()
+    assert "configured" in body and "api_key_set" in body
+    assert "api_key" not in body
+
+
 def test_create_scan_returns_201(client: TestClient) -> None:
     response = client.post(
         "/v1/scans",

@@ -77,6 +77,7 @@ const PROBE_TIMEOUT_MS = 3000;
 async function probe<T>(
   path: string,
   revalidate = 30,
+  token?: string | null,
 ): Promise<{ data: T | null; error: string | null }> {
   const origin = (
     process.env.BACKEND_PUBLIC_URL ??
@@ -88,6 +89,7 @@ async function probe<T>(
 
   try {
     const response = await fetch(`${origin}${path}`, {
+      headers: token ? { authorization: `Bearer ${token}` } : undefined,
       next: { revalidate },
       signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
     });
@@ -102,11 +104,18 @@ export default async function OmniRoutePage() {
   const { supabase, workspace, role } = await requireSession();
   if (!workspace) return null;
 
+  // The gateway probe is authenticated on the backend: it performs an outbound
+  // request with the operator's provider key, so it must not be anonymous.
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+  const accessToken = session?.access_token ?? null;
+
   const [health, capabilities, gateway, tools, plansRes, executionsRes, projectsRes, versionsRes, contractsRes, findingsRes] =
     await Promise.all([
       probe<Health>("/health", 10),
       probe<Capabilities>("/v1/capabilities"),
-      probe<GatewayHealth>("/v1/integrations/omniroute"),
+      probe<GatewayHealth>("/v1/integrations/omniroute", 30, accessToken),
       probe<{ tools: ToolRow[] }>("/v1/omniroute/tools"),
       supabase
         .from("omniroute_plans")
